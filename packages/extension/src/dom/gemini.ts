@@ -98,6 +98,64 @@ function isButtonDisabled(el: Element): boolean {
 }
 
 /**
+ * Containers that never hold the prompt send or stop controls.
+ * A button inside one of them must not be used to submit a prompt.
+ */
+const NON_INPUT_CONTAINERS =
+  "model-response, user-query, message-actions, nav, side-navigation-v2, bard-sidenav, " +
+  "conversations-list, [role='menu'], [role='dialog'], .mat-mdc-menu-panel, .cdk-overlay-container";
+
+/**
+ * Labels of buttons that look like a send control but do another action.
+ * Example: the Korean label "공유 및 내보내기" (share and export) contains "보내기" (send).
+ */
+const SEND_EXCLUDED_LABEL =
+  /(내보내기|export|share|공유|feedback|피드백|microphone|마이크|음성|voice|upload|업로드|도구|tools|stop|중지)/i;
+
+const INPUT_SCOPE_SELECTORS = [
+  "input-area-v2",
+  "input-container",
+  ".input-area-container",
+  ".input-area",
+  "fieldset",
+  "form"
+];
+
+/**
+ * Return the smallest known container that holds the prompt editor and its send controls.
+ * Fall back to the document when no known container wraps the editor.
+ */
+function getInputScope(
+  doc: Document,
+  win: Window,
+  selectors: SelectorConfig,
+  inputEl?: Element | null
+): Document | Element {
+  const editor = inputEl ?? findFirst(doc, selectors.promptInput, { visibleOnly: true, win }).element;
+  if (!editor) {
+    return doc;
+  }
+  for (const selector of INPUT_SCOPE_SELECTORS) {
+    const scope = editor.closest(selector);
+    if (scope) {
+      return scope;
+    }
+  }
+  return doc;
+}
+
+function isStopLikeButton(el: Element, selectors: SelectorConfig): boolean {
+  if (matchesAnySelector(el, selectors.stopButton) || el.classList.contains("stop")) {
+    return true;
+  }
+  const wrapper = el.parentElement;
+  if (wrapper && wrapper.tagName.toUpperCase() === "GEM-ICON-BUTTON" && wrapper.classList.contains("stop")) {
+    return true;
+  }
+  return false;
+}
+
+/**
  * Detect Google sign-in gates and anti-bot challenges on the page.
  */
 export function detectPageIssue(
@@ -232,21 +290,35 @@ function dispatchInputEvents(target: Element, text: string, win: Window): void {
   target.dispatchEvent(new view.Event("change", { bubbles: true }));
 }
 
+function isValidSendCandidate(el: Element, selectors: SelectorConfig): boolean {
+  if (el.closest(NON_INPUT_CONTAINERS)) {
+    return false;
+  }
+  if (isStopLikeButton(el, selectors)) {
+    return false;
+  }
+  const label = `${el.getAttribute("aria-label") ?? ""} ${el.getAttribute("title") ?? ""}`;
+  return !SEND_EXCLUDED_LABEL.test(label);
+}
+
+function isValidStopCandidate(el: Element): boolean {
+  return !el.closest(NON_INPUT_CONTAINERS);
+}
+
 function findSendButton(
   doc: Document,
   win: Window,
-  selectors: SelectorConfig
+  selectors: SelectorConfig,
+  scope?: Document | Element
 ): Element | null {
+  const root = scope ?? getInputScope(doc, win, selectors);
   for (const selector of selectors.sendButton) {
-    const matches = querySelectorAllDeep(doc, selector);
+    const matches = querySelectorAllDeep(root, selector);
     for (const el of matches) {
-      if (!isVisible(el, win)) {
+      if (!isVisible(el, win) || isButtonDisabled(el)) {
         continue;
       }
-      if (isButtonDisabled(el)) {
-        continue;
-      }
-      if (matchesAnySelector(el, selectors.stopButton) || el.classList.contains("stop")) {
+      if (!isValidSendCandidate(el, selectors)) {
         continue;
       }
       return el;
@@ -260,29 +332,48 @@ function findStopButton(
   win: Window,
   selectors: SelectorConfig
 ): Element | null {
-  const hit = findFirst(doc, selectors.stopButton, { visibleOnly: true, win });
-  if (hit.element && !isButtonDisabled(hit.element)) {
-    return hit.element;
+  const root = getInputScope(doc, win, selectors);
+  for (const selector of selectors.stopButton) {
+    for (const el of querySelectorAllDeep(root, selector)) {
+      if (!isVisible(el, win) || isButtonDisabled(el)) {
+        continue;
+      }
+      if (!isValidStopCandidate(el)) {
+        continue;
+      }
+      return el;
+    }
   }
   return null;
 }
 
-function isGenerating(
+function isMarkdownBusyNode(el: Element): boolean {
+  try {
+    return el.matches("message-content, .markdown") || el.closest("message-content, .markdown") !== null;
+  } catch {
+    return el.closest("message-content, .markdown") !== null;
+  }
+}
+
+function hasNonStopBusySignal(
   doc: Document,
   win: Window,
   selectors: SelectorConfig,
   latestResponse: Element | null
 ): boolean {
-  if (findStopButton(doc, win, selectors)) {
-    return true;
-  }
-
   if (latestResponse) {
-    const inside = findFirst(latestResponse, selectors.busyIndicator, {
-      visibleOnly: true,
-      win
-    });
-    return inside.element !== null;
+    for (const selector of selectors.busyIndicator) {
+      for (const el of querySelectorAllDeep(latestResponse, selector)) {
+        if (!isVisible(el, win)) {
+          continue;
+        }
+        if (selector === '[aria-busy="true"]' && isMarkdownBusyNode(el)) {
+          continue;
+        }
+        return true;
+      }
+    }
+    return false;
   }
 
   const scopedBusySelectors = selectors.busyIndicator.filter(
@@ -294,6 +385,35 @@ function isGenerating(
 
   const globalBusy = findFirst(doc, scopedBusySelectors, { visibleOnly: true, win });
   return globalBusy.element !== null;
+}
+
+function hasHardGeneratingSignal(
+  doc: Document,
+  win: Window,
+  selectors: SelectorConfig,
+  latestResponse: Element | null
+): boolean {
+  return Boolean(findStopButton(doc, win, selectors)) || hasNonStopBusySignal(doc, win, selectors, latestResponse);
+}
+
+function hasSoftMarkdownBusy(latestResponse: Element | null, win: Window): boolean {
+  if (!latestResponse) {
+    return false;
+  }
+  for (const el of querySelectorAllDeep(latestResponse, '[aria-busy="true"]')) {
+    if (isVisible(el, win) && isMarkdownBusyNode(el)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function hasFrozenMarkdownAnimation(latestResponse: Element | null, win: Window): boolean {
+  return (
+    latestResponse !== null &&
+    hasSoftMarkdownBusy(latestResponse, win) &&
+    querySelectorAllDeep(latestResponse, ".markdown.animate, .animating").length > 0
+  );
 }
 
 function extractResponseParts(
@@ -418,9 +538,17 @@ export interface AskDomOptions {
   timeoutMs?: number;
   inputWaitTimeoutMs?: number;
   sendWaitTimeoutMs?: number;
+  /** Time to wait for Gemini to show the new turn after the send click. */
+  submitVerifyTimeoutMs?: number;
+  /** Time to wait for an earlier generation to finish before typing. */
+  busyWaitTimeoutMs?: number;
+  /** Time to wait for a saved chat to render its history. */
+  historyWaitTimeoutMs?: number;
   menuWaitTimeoutMs?: number;
+  pickerWaitTimeoutMs?: number;
   quietWithFooterMs?: number;
   quietWithoutFooterMs?: number;
+  quietWithFrozenStopMs?: number;
   progressIntervalMs?: number;
   signal?: AbortSignal;
 }
@@ -439,6 +567,7 @@ export interface AskDomResult {
   selectedThinkingLevel?: string;
   thinkingLevelApplied?: boolean;
   modelNote?: string;
+  activeMode?: string;
 }
 
 function createModelDomError(
@@ -456,10 +585,11 @@ export async function listModelsFromDom(
   doc: Document,
   win: Window,
   selectors: SelectorConfig,
-  options?: { menuWaitTimeoutMs?: number; signal?: AbortSignal }
+  options?: { menuWaitTimeoutMs?: number; pickerWaitTimeoutMs?: number; signal?: AbortSignal }
 ): Promise<ListModelsDomResult> {
   return listGeminiModels(doc, win, selectors, {
     menuWaitTimeoutMs: options?.menuWaitTimeoutMs,
+    pickerWaitTimeoutMs: options?.pickerWaitTimeoutMs,
     signal: options?.signal,
     checkPageIssue: () => detectPageIssue(doc, win, selectors),
     createError: createModelDomError
@@ -474,14 +604,144 @@ export async function selectModelInDom(
   win: Window,
   selectors: SelectorConfig,
   request: { model?: string; thinkingLevel?: string },
-  options?: { menuWaitTimeoutMs?: number; signal?: AbortSignal }
+  options?: { menuWaitTimeoutMs?: number; pickerWaitTimeoutMs?: number; signal?: AbortSignal }
 ): Promise<SelectModelDomResult> {
   return selectModelAndThinking(doc, win, selectors, request, {
     menuWaitTimeoutMs: options?.menuWaitTimeoutMs,
+    pickerWaitTimeoutMs: options?.pickerWaitTimeoutMs,
     signal: options?.signal,
     checkPageIssue: () => detectPageIssue(doc, win, selectors),
     createError: createModelDomError
   });
+}
+
+/**
+ * Normalize prompt or query text for loose equality checks.
+ */
+function normalizeForMatch(text: string): string {
+  return text.replace(/\s+/g, " ").trim().toLowerCase();
+}
+
+/**
+ * Extract the plain text of one user query element.
+ * Gemini renders the visible lines with aria-hidden="true" and adds a
+ * screen-reader heading that starts with a label such as "You said" or "말씀하신 내용".
+ */
+export function extractUserQueryText(el: Element): string {
+  const lines = Array.from(el.querySelectorAll(".query-text-line"));
+  if (lines.length > 0) {
+    return lines
+      .map((line) => (line.textContent ?? "").replace(/\u00a0/g, " ").trimEnd())
+      .join("\n")
+      .trim();
+  }
+
+  const queryText = el.querySelector(".query-text");
+  const source = queryText ?? el;
+  const clone = source.cloneNode(true) as Element;
+  for (const hidden of Array.from(clone.querySelectorAll(".cdk-visually-hidden, .screen-reader-user-query-label"))) {
+    hidden.remove();
+  }
+  const md = domToMarkdown(clone, { includeThoughts: false });
+  const text = md || (clone.textContent ?? "").trim();
+  return text.replace(/^(you said|말씀하신 내용)\s*/i, "").trim();
+}
+
+interface ConversationSnapshot {
+  users: Element[];
+  models: Element[];
+}
+
+function readConversation(doc: Document, win: Window, selectors: SelectorConfig): ConversationSnapshot {
+  return {
+    users: findAll(doc, selectors.userQuery, { visibleOnly: false, win }).elements,
+    models: findAll(doc, selectors.modelResponse, { visibleOnly: false, win }).elements
+  };
+}
+
+function getPromptInputText(inputEl: Element): string {
+  if (inputEl.tagName.toUpperCase() === "TEXTAREA") {
+    return (inputEl as HTMLTextAreaElement).value ?? "";
+  }
+  return inputEl.textContent ?? "";
+}
+
+/**
+ * Return the first model response that follows the given user query in document order.
+ */
+function findResponseAfter(userEl: Element, models: Element[]): Element | null {
+  for (const model of models) {
+    // DOCUMENT_POSITION_FOLLOWING = 4
+    if (userEl.compareDocumentPosition(model) & 4) {
+      return model;
+    }
+  }
+  return null;
+}
+
+/**
+ * Known Gemini Web error replies. Gemini shows these texts in place of an answer
+ * when the backend request fails. The bridge reports them as GEMINI_ERROR.
+ */
+const GEMINI_ERROR_PATTERNS: RegExp[] = [
+  /^죄송합니다\.?\s*문제가 발생했습니다/,
+  /^문제가 발생했습니다/,
+  /^something went wrong/i,
+  /^sorry, something went wrong/i,
+  /^an error occurred/i
+];
+
+export function detectGeminiErrorReply(answer: string): boolean {
+  const head = answer.trim().slice(0, 120);
+  if (head.length === 0 || answer.trim().length > 240) {
+    return false;
+  }
+  return GEMINI_ERROR_PATTERNS.some((pattern) => pattern.test(head));
+}
+
+/**
+ * Wait until a saved chat finishes rendering its history.
+ * A chat URL such as /app/<id> renders earlier turns after the tab load completes.
+ * Without this wait, the history can appear after the baseline and look like a new turn.
+ */
+async function waitForChatHistory(
+  doc: Document,
+  win: Window,
+  selectors: SelectorConfig,
+  timeoutMs: number,
+  signal?: AbortSignal
+): Promise<void> {
+  let pathname = "";
+  try {
+    pathname = new URL(win.location?.href ?? doc.URL).pathname;
+  } catch {
+    return;
+  }
+  if (!/\/app\/[^/]+/.test(pathname)) {
+    return;
+  }
+  await waitForCondition(
+    doc,
+    win,
+    () => {
+      const snapshot = readConversation(doc, win, selectors);
+      return snapshot.users.length > 0 || snapshot.models.length > 0 ? true : null;
+    },
+    timeoutMs,
+    signal
+  );
+}
+
+/**
+ * Read the mode label on the Gemini Web mode picker, for example "Gemini Neon" or "카본 높음".
+ */
+function readActiveModeLabel(doc: Document, win: Window, selectors: SelectorConfig): string | undefined {
+  const picker = findModelPickerButton(doc, win, selectors);
+  if (!picker) {
+    return undefined;
+  }
+  const label = getCleanElementText(picker).replace(/\s+/g, " ").trim();
+  return label || undefined;
 }
 
 /**
@@ -498,9 +758,14 @@ export async function askGemini(
   const totalTimeoutMs = options.timeoutMs ?? 180_000;
   const inputWaitTimeoutMs = options.inputWaitTimeoutMs ?? 10_000;
   const sendWaitTimeoutMs = options.sendWaitTimeoutMs ?? 3_000;
+  const submitVerifyTimeoutMs = options.submitVerifyTimeoutMs ?? 6_000;
+  const busyWaitTimeoutMs = options.busyWaitTimeoutMs ?? 15_000;
+  const historyWaitTimeoutMs = options.historyWaitTimeoutMs ?? 8_000;
   const quietWithFooterMs = options.quietWithFooterMs ?? 1_200;
   const quietWithoutFooterMs = options.quietWithoutFooterMs ?? 3_500;
+  const quietWithFrozenStopMs = options.quietWithFrozenStopMs ?? 10_000;
   const progressIntervalMs = options.progressIntervalMs ?? 1_500;
+  const deadline = startedAt + totalTimeoutMs;
 
   const initialIssue = detectPageIssue(doc, win, selectors);
   if (initialIssue) {
@@ -530,6 +795,29 @@ export async function askGemini(
     );
   }
 
+  await waitForChatHistory(doc, win, selectors, historyWaitTimeoutMs, options.signal);
+
+  // Do not type into the editor while Gemini still streams an earlier answer.
+  // The send button is replaced by the stop button during generation.
+  if (findStopButton(doc, win, selectors)) {
+    const idle = await waitForCondition(
+      doc,
+      win,
+      () => (findStopButton(doc, win, selectors) ? null : true),
+      Math.min(busyWaitTimeoutMs, Math.max(0, deadline - Date.now())),
+      options.signal
+    );
+    if (options.signal?.aborted) {
+      throw new GeminiDomError("CANCELLED", "Request cancelled while waiting for an earlier response.");
+    }
+    if (!idle) {
+      throw new GeminiDomError(
+        "SUBMIT_FAILED",
+        "Gemini is still generating an earlier response. Stop it with gemini_stop or wait, then retry."
+      );
+    }
+  }
+
   let selectedModel: string | undefined;
   let selectedThinkingLevel: string | undefined;
   let thinkingLevelApplied: boolean | undefined;
@@ -547,6 +835,7 @@ export async function askGemini(
       },
       {
         menuWaitTimeoutMs: options.menuWaitTimeoutMs,
+        pickerWaitTimeoutMs: options.pickerWaitTimeoutMs,
         signal: options.signal
       }
     );
@@ -559,23 +848,24 @@ export async function askGemini(
   const activeInputEl =
     findFirst(doc, selectors.promptInput, { visibleOnly: true, win }).element ?? inputEl;
 
-  const initialResponses = findAll(doc, selectors.modelResponse, {
-    visibleOnly: false,
-    win
-  }).elements;
-  const initialCount = initialResponses.length;
-  const initialLastEl = initialResponses[initialCount - 1] ?? null;
-  const initialLastAnswer = initialLastEl
-    ? extractResponseParts(initialLastEl, win, selectors, false).answer
+  const baseline = readConversation(doc, win, selectors);
+  const baselineUserCount = baseline.users.length;
+  const baselineLastUser = baseline.users[baseline.users.length - 1] ?? null;
+  const baselineModelCount = baseline.models.length;
+  const baselineLastModel = baseline.models[baseline.models.length - 1] ?? null;
+  const baselineLastAnswer = baselineLastModel
+    ? extractResponseParts(baselineLastModel, win, selectors, false).answer
     : "";
+  const promptKey = normalizeForMatch(options.prompt).slice(0, 40);
 
   onProgress?.({ stage: "injecting" });
   setPromptText(activeInputEl, options.prompt, win);
 
+  const inputScope = getInputScope(doc, win, selectors, activeInputEl);
   const sendBtn = await waitForCondition(
     doc,
     win,
-    () => findSendButton(doc, win, selectors),
+    () => findSendButton(doc, win, selectors, inputScope),
     sendWaitTimeoutMs,
     options.signal
   );
@@ -584,25 +874,95 @@ export async function askGemini(
     throw new GeminiDomError("CANCELLED", "Request cancelled before sending prompt.");
   }
 
+  /**
+   * Return the user query of the new turn, true when the turn started without a
+   * detectable user query element, or null when Gemini did not accept the prompt yet.
+   */
+  const detectNewTurn = (): Element | true | null => {
+    const snapshot = readConversation(doc, win, selectors);
+    const lastUser = snapshot.users[snapshot.users.length - 1] ?? null;
+    if (lastUser && (snapshot.users.length > baselineUserCount || lastUser !== baselineLastUser)) {
+      const text = normalizeForMatch(extractUserQueryText(lastUser));
+      if (!promptKey || text.includes(promptKey.slice(0, 20)) || findStopButton(doc, win, selectors)) {
+        return lastUser;
+      }
+    }
+    if (snapshot.users.length === 0 && baselineUserCount === 0) {
+      if (findStopButton(doc, win, selectors)) {
+        return true;
+      }
+      const lastModel = snapshot.models[snapshot.models.length - 1] ?? null;
+      if (snapshot.models.length > baselineModelCount || (lastModel && lastModel !== baselineLastModel)) {
+        return true;
+      }
+    }
+    if (findStopButton(doc, win, selectors)) {
+      return true;
+    }
+    if (normalizeForMatch(getPromptInputText(activeInputEl)) === "" && promptKey) {
+      return true;
+    }
+    return null;
+  };
+
+  const submitAttempts: string[] = [];
+  let turnUser: Element | null = null;
+  const tryVerify = async (timeoutMs: number): Promise<boolean> => {
+    const hit = await waitForCondition(doc, win, detectNewTurn, timeoutMs, options.signal);
+    if (hit !== null && hit !== true) {
+      turnUser = hit;
+    }
+    return hit !== null;
+  };
+
+  let submitted = false;
   if (sendBtn) {
+    submitAttempts.push(`click:${sendBtn.getAttribute("aria-label") ?? sendBtn.tagName.toLowerCase()}`);
     (sendBtn as HTMLElement).click();
-  } else {
-    triggerEnterSubmit(activeInputEl, win);
+    submitted = await tryVerify(submitVerifyTimeoutMs);
+  }
+  if (!submitted && !options.signal?.aborted) {
+    const stillHasText = normalizeForMatch(getPromptInputText(activeInputEl)).length > 0;
+    if (stillHasText) {
+      submitAttempts.push("enter");
+      triggerEnterSubmit(activeInputEl, win);
+      submitted = await tryVerify(submitVerifyTimeoutMs);
+    }
+  }
+
+  if (options.signal?.aborted) {
+    throw new GeminiDomError("CANCELLED", "Request cancelled while submitting the prompt.");
+  }
+
+  if (!submitted) {
+    const issue = detectPageIssue(doc, win, selectors);
+    if (issue) {
+      throw new GeminiDomError(issue.code, issue.message);
+    }
+    throw new GeminiDomError(
+      "SUBMIT_FAILED",
+      "Gemini did not accept the prompt. The send button click and the Enter key did not start a new turn.",
+      { details: { attempts: submitAttempts, sendButtonFound: Boolean(sendBtn) } }
+    );
   }
 
   onProgress?.({ stage: "submitted" });
 
   return new Promise<AskDomResult>((resolve, reject) => {
     let settled = false;
-    let started = false;
     let lastText = "";
     let lastThoughts = "";
     let lastChangeAt = Date.now();
+    let lastHardBusyAt = startedAt;
     let lastProgressAt = 0;
+    let lastIssueCheckAt = 0;
     let lastStage: ProgressStage = "submitted";
+    const overlayThoughts: string[] = [];
     let observer: MutationObserver | null = null;
     let pollTimer: ReturnType<typeof setInterval> | null = null;
     let totalTimer: ReturnType<typeof setTimeout> | null = null;
+    let scheduled: ReturnType<typeof setTimeout> | null = null;
+    let targetResponse: Element | null = null;
 
     const cleanup = (): void => {
       observer?.disconnect();
@@ -611,6 +971,9 @@ export async function askGemini(
       }
       if (totalTimer !== null) {
         clearTimeout(totalTimer);
+      }
+      if (scheduled !== null) {
+        clearTimeout(scheduled);
       }
       options.signal?.removeEventListener("abort", onAbort);
     };
@@ -653,58 +1016,86 @@ export async function askGemini(
       options.signal.addEventListener("abort", onAbort, { once: true });
     }
 
+    const locateTarget = (): Element | null => {
+      const snapshot = readConversation(doc, win, selectors);
+      if (turnUser === null) {
+        const lastUser = snapshot.users[snapshot.users.length - 1] ?? null;
+        if (lastUser && (snapshot.users.length > baselineUserCount || lastUser !== baselineLastUser)) {
+          turnUser = lastUser;
+        }
+      }
+      if (turnUser && turnUser.isConnected) {
+        return findResponseAfter(turnUser, snapshot.models);
+      }
+      if (turnUser && !turnUser.isConnected) {
+        // Gemini re-rendered the conversation. Track the newest user query again.
+        turnUser = snapshot.users[snapshot.users.length - 1] ?? null;
+        return turnUser ? findResponseAfter(turnUser, snapshot.models) : null;
+      }
+      // Fallback when the page shows no user query elements.
+      const tail = snapshot.models[snapshot.models.length - 1] ?? null;
+      if (!tail) {
+        return null;
+      }
+      if (snapshot.models.length > baselineModelCount || tail !== baselineLastModel) {
+        return tail;
+      }
+      const probe = extractResponseParts(tail, win, selectors, false);
+      return probe.answer !== baselineLastAnswer ? tail : null;
+    };
+
     const evaluate = (): void => {
+      scheduled = null;
       if (settled) {
         return;
       }
 
-      const issue = detectPageIssue(doc, win, selectors);
-      if (issue) {
-        fail(
-          new GeminiDomError(issue.code, issue.message, {
-            partialText: lastText || undefined
-          })
-        );
-        return;
-      }
-
-      const responses = findAll(doc, selectors.modelResponse, {
-        visibleOnly: false,
-        win
-      }).elements;
-
-      let currentResponse: Element | null = null;
-      if (responses.length > initialCount) {
-        currentResponse = responses[responses.length - 1] ?? null;
-        started = true;
-      } else if (responses.length > 0 && responses.length === initialCount) {
-        const tail = responses[responses.length - 1] ?? null;
-        if (tail && tail !== initialLastEl) {
-          currentResponse = tail;
-          started = true;
-        } else if (tail) {
-          const probe = extractResponseParts(tail, win, selectors, false);
-          if (probe.answer !== initialLastAnswer) {
-            currentResponse = tail;
-            started = true;
-          }
+      const now = Date.now();
+      if (now - lastIssueCheckAt >= 1_000) {
+        lastIssueCheckAt = now;
+        const issue = detectPageIssue(doc, win, selectors);
+        if (issue) {
+          fail(
+            new GeminiDomError(issue.code, issue.message, {
+              partialText: lastText || undefined
+            })
+          );
+          return;
         }
       }
 
-      const generating = isGenerating(doc, win, selectors, currentResponse);
-      if (generating) {
-        started = true;
+      if (!targetResponse || !targetResponse.isConnected) {
+        targetResponse = locateTarget();
       }
 
-      const now = Date.now();
+      const stopVisible = findStopButton(doc, win, selectors) !== null;
+      const nonStopBusy = hasNonStopBusySignal(doc, win, selectors, targetResponse);
+      const hardGenerating = stopVisible || nonStopBusy;
+      const softBusy = hasSoftMarkdownBusy(targetResponse, win);
+      const frozenAnimation = hasFrozenMarkdownAnimation(targetResponse, win);
+      if (hardGenerating) {
+        lastHardBusyAt = now;
+      }
 
-      if (started && currentResponse) {
+      if (targetResponse) {
         const parts = extractResponseParts(
-          currentResponse,
+          targetResponse,
           win,
           selectors,
           Boolean(options.includeThoughts)
         );
+
+        if (options.includeThoughts) {
+          for (const el of querySelectorAllDeep(
+            targetResponse,
+            '[data-test-id="thinking-overlay-content"]'
+          )) {
+            const text = (el.textContent ?? "").replace(/\s+/g, " ").trim();
+            if (text && overlayThoughts[overlayThoughts.length - 1] !== text) {
+              overlayThoughts.push(text);
+            }
+          }
+        }
 
         if (parts.answer !== lastText || parts.thoughts !== lastThoughts) {
           lastText = parts.answer;
@@ -723,32 +1114,62 @@ export async function askGemini(
         }
 
         const quietMs = parts.hasFooter ? quietWithFooterMs : quietWithoutFooterMs;
-        if (!generating && lastText.trim().length > 0 && now - lastChangeAt >= quietMs) {
+        const readyToComplete =
+          lastText.trim().length > 0 &&
+          ((!hardGenerating && !softBusy && now - lastChangeAt >= quietMs) ||
+            (!hardGenerating &&
+              softBusy &&
+              now - lastChangeAt >= quietWithoutFooterMs &&
+              now - lastHardBusyAt >= quietWithoutFooterMs) ||
+            (stopVisible &&
+              !nonStopBusy &&
+              frozenAnimation &&
+              now - lastChangeAt >= quietWithFrozenStopMs));
+
+        if (readyToComplete) {
+          if (detectGeminiErrorReply(lastText)) {
+            fail(
+              new GeminiDomError("GEMINI_ERROR", `Gemini Web returned an error reply: ${lastText.trim()}`, {
+                details: {
+                  chatUrl: win.location?.href ?? doc.URL
+                }
+              })
+            );
+            return;
+          }
+          const finalThoughts = lastThoughts || overlayThoughts.join("\n");
+          const activeMode = readActiveModeLabel(doc, win, selectors);
           succeed({
             answer: lastText,
-            ...(options.includeThoughts && lastThoughts ? { thoughts: lastThoughts } : {}),
+            ...(options.includeThoughts && finalThoughts ? { thoughts: finalThoughts } : {}),
             chatUrl: win.location?.href ?? doc.URL ?? "https://gemini.google.com/app",
             durationMs: now - startedAt,
             ...(selectedModel !== undefined ? { selectedModel } : {}),
             ...(selectedThinkingLevel !== undefined ? { selectedThinkingLevel } : {}),
             ...(thinkingLevelApplied !== undefined ? { thinkingLevelApplied } : {}),
-            ...(modelNote !== undefined ? { modelNote } : {})
+            ...(modelNote !== undefined ? { modelNote } : {}),
+            ...(activeMode !== undefined ? { activeMode } : {})
           });
         }
-      } else if (started && generating) {
-        const stage: ProgressStage = "thinking";
-        if (stage !== lastStage || now - lastProgressAt >= progressIntervalMs) {
-          lastStage = stage;
-          lastProgressAt = now;
-          onProgress?.({ stage });
-        }
+      } else if (now - lastProgressAt >= progressIntervalMs) {
+        // Gemini can think for minutes before it renders the response element.
+        lastStage = "thinking";
+        lastProgressAt = now;
+        onProgress?.({ stage: "thinking" });
+      }
+    };
+
+    // Coalesce bursts of DOM mutations during streaming into one evaluation.
+    const scheduleEvaluate = (): void => {
+      if (scheduled === null && !settled) {
+        scheduled = setTimeout(evaluate, 100);
       }
     };
 
     const view = win as WindowWithConstructors;
     const target = doc.body ?? doc.documentElement;
     if (target && typeof view.MutationObserver === "function") {
-      const obs = new view.MutationObserver(evaluate);
+      const obs = new view.MutationObserver(scheduleEvaluate);
       obs.observe(target, {
         childList: true,
         subtree: true,
@@ -758,14 +1179,24 @@ export async function askGemini(
       observer = obs;
     }
 
-    pollTimer = setInterval(evaluate, 150);
+    pollTimer = setInterval(evaluate, 250);
+    const remainingMs = Math.max(1_000, deadline - Date.now());
     totalTimer = setTimeout(() => {
+      const hardGenerating = hasHardGeneratingSignal(doc, win, selectors, targetResponse);
+      const softMarkdownBusy = hasSoftMarkdownBusy(targetResponse, win);
       fail(
         new GeminiDomError("TIMEOUT", `Gemini response timed out after ${totalTimeoutMs} ms.`, {
-          partialText: lastText || undefined
+          partialText: lastText || undefined,
+          details: {
+            responseStarted: targetResponse !== null,
+            generating: hardGenerating || softMarkdownBusy,
+            hardGenerating,
+            softMarkdownBusy,
+            chatUrl: win.location?.href ?? doc.URL
+          }
         })
       );
-    }, totalTimeoutMs);
+    }, remainingMs);
 
     evaluate();
   });
@@ -812,8 +1243,7 @@ export function readChat(
   const messages: ChatMessage[] = [];
   for (const item of combined) {
     if (item.role === "user") {
-      const md = domToMarkdown(item.el, { includeThoughts: false });
-      const text = md || (item.el.textContent ?? "").trim();
+      const text = extractUserQueryText(item.el);
       if (text) {
         messages.push({ role: "user", text });
       }
@@ -843,6 +1273,37 @@ export function readChat(
 }
 
 /**
+ * Wait for saved chat messages to mount if empty, then read messages as Markdown.
+ */
+export async function readChatWhenReady(
+  doc: Document,
+  win: Window,
+  selectors: SelectorConfig,
+  options?: {
+    lastN?: number;
+    includeThoughts?: boolean;
+    historyWaitTimeoutMs?: number;
+    signal?: AbortSignal;
+  }
+): Promise<ChatMessage[]> {
+  const issue = detectPageIssue(doc, win, selectors);
+  if (issue) {
+    throw new GeminiDomError(issue.code, issue.message);
+  }
+  const initial = readConversation(doc, win, selectors);
+  if (initial.users.length === 0 && initial.models.length === 0) {
+    await waitForChatHistory(
+      doc,
+      win,
+      selectors,
+      options?.historyWaitTimeoutMs ?? 5_000,
+      options?.signal
+    );
+  }
+  return readChat(doc, win, selectors, options);
+}
+
+/**
  * Stop an active Gemini generation by clicking the visible stop button.
  */
 export function stopGeneration(
@@ -866,12 +1327,98 @@ export function clickNewChat(
   win: Window,
   selectors: SelectorConfig
 ): boolean {
-  const hit = findFirst(doc, selectors.newChatButton, { visibleOnly: true, win });
-  if (!hit.element) {
+  for (const selector of selectors.newChatButton) {
+    for (const el of querySelectorAllDeep(doc, selector)) {
+      if (!isVisible(el, win) || isButtonDisabled(el)) {
+        continue;
+      }
+      if (el.closest("model-response, user-query")) {
+        continue;
+      }
+      (el as HTMLElement).click();
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Return true when the page shows an empty chat at a base app URL such as /app or /u/1/app.
+ */
+export function isEmptyChatPage(doc: Document, win: Window, selectors: SelectorConfig): boolean {
+  let pathname = "";
+  try {
+    pathname = new URL(win.location?.href ?? doc.URL).pathname;
+  } catch {
     return false;
   }
-  (hit.element as HTMLElement).click();
-  return true;
+  if (!/^(\/u\/\d+)?\/app\/?$/.test(pathname)) {
+    return false;
+  }
+  const snapshot = readConversation(doc, win, selectors);
+  return snapshot.users.length === 0 && snapshot.models.length === 0;
+}
+
+/**
+ * Click New chat and wait until Gemini shows an empty chat.
+ */
+export async function startNewChat(
+  doc: Document,
+  win: Window,
+  selectors: SelectorConfig,
+  timeoutMs = 2_000
+): Promise<{ clicked: boolean; ready: boolean }> {
+  if (isEmptyChatPage(doc, win, selectors)) {
+    return { clicked: false, ready: true };
+  }
+  const clicked = clickNewChat(doc, win, selectors);
+  if (!clicked) {
+    return { clicked: false, ready: false };
+  }
+  const ready = await waitForCondition(
+    doc,
+    win,
+    () => (isEmptyChatPage(doc, win, selectors) ? true : null),
+    timeoutMs
+  );
+  return { clicked: true, ready: ready === true };
+}
+
+function diagnoseScopedButton(
+  scope: Document | Element,
+  win: Window,
+  selectors: SelectorConfig,
+  key: "sendButton" | "stopButton"
+): SelectorDiagnostic {
+  const filter = (el: Element): boolean =>
+    key === "sendButton" ? isValidSendCandidate(el, selectors) : isValidStopCandidate(el);
+  let allMatchedSelector: string | null = null;
+  let allCount = 0;
+  let visibleMatchedSelector: string | null = null;
+  let visibleCount = 0;
+
+  for (const selector of selectors[key]) {
+    const matches = querySelectorAllDeep(scope, selector).filter(filter);
+    if (matches.length === 0) {
+      continue;
+    }
+    if (allMatchedSelector === null) {
+      allMatchedSelector = selector;
+      allCount = matches.length;
+    }
+    const visible = matches.filter((el) => isVisible(el, win) && !isButtonDisabled(el));
+    if (visible.length > 0) {
+      visibleMatchedSelector = selector;
+      visibleCount = visible.length;
+      break;
+    }
+  }
+
+  return {
+    matchedSelector: visibleMatchedSelector ?? allMatchedSelector,
+    count: allCount,
+    visibleCount
+  };
 }
 
 /**
@@ -884,8 +1431,13 @@ export function inspectDom(
 ): DomInspectionResult {
   const issue = detectPageIssue(doc, win, selectors);
   const selectorReport = {} as Record<keyof SelectorConfig, SelectorDiagnostic>;
+  const inputScope = getInputScope(doc, win, selectors);
 
   for (const key of Object.keys(selectors) as Array<keyof SelectorConfig>) {
+    if (key === "sendButton" || key === "stopButton") {
+      selectorReport[key] = diagnoseScopedButton(inputScope, win, selectors, key);
+      continue;
+    }
     const allHit = findAll(doc, selectors[key], { visibleOnly: false, win });
     const visibleHit = findAll(doc, selectors[key], { visibleOnly: true, win });
     selectorReport[key] = {

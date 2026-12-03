@@ -450,3 +450,338 @@ describe("Gemini Web model and thinking-level selection", () => {
     expect(result.selectedModel).toBe("Pro");
   });
 });
+
+interface GemModeMenuOptions {
+  initialModeId?: string;
+  initialThinking?: string;
+  escapeDesyncs?: boolean;
+  mountPickerAfterMs?: number;
+}
+
+function setupGemModeMenuDom(options?: GemModeMenuOptions): {
+  dom: JSDOM;
+  getTriggerButton: () => HTMLButtonElement | null;
+} {
+  const dom = new JSDOM(
+    `<!doctype html>
+    <html>
+      <head><title>Gemini</title></head>
+      <body>
+        <main id="app">
+          <div class="mode-host"></div>
+          <input-area-v2>
+            <rich-textarea>
+              <div class="ql-editor" contenteditable="true" role="textbox"></div>
+            </rich-textarea>
+          </input-area-v2>
+        </main>
+      </body>
+    </html>`,
+    { url: "https://gemini.google.com/u/1/app" }
+  );
+
+  const doc = dom.window.document;
+  const modeHost = doc.querySelector(".mode-host")!;
+  const modes = [
+    { id: "8c46e95b1a07cecc", title: "자동 모드", desc: "사용자의 요구에 맞게 조정", short: "자동 모드", hasThinking: false },
+    { id: "56fdd199312815e2", title: "일상생활 지원", desc: "4 Hydrogen", short: "Hydrogen", hasThinking: true },
+    { id: "e6fa609c3fa255c0", title: "심층 분석", desc: "4 Neon", short: "Neon", hasThinking: true },
+    { id: "95a4c0abcba24364", title: "코드 및 복잡한 작업", desc: "4 카본", short: "카본", hasThinking: true }
+  ];
+  const levels = [
+    { label: "낮음", desc: "속도 및 효율성" },
+    { label: "보통", desc: "균형 잡힌 깊이" },
+    { label: "높음", desc: "매우 철저함" }
+  ];
+
+  let activeModeId = options?.initialModeId ?? "e6fa609c3fa255c0";
+  let activeThinking = options?.initialThinking ?? "낮음";
+  let isOpen = false;
+  let thinkingExpanded = true;
+
+  const getCurrentMode = () => modes.find((m) => m.id === activeModeId) ?? modes[0]!;
+
+  const updatePickerButton = (btn: HTMLButtonElement): void => {
+    const mode = getCurrentMode();
+    const labelText = mode.hasThinking ? `${mode.short} ${activeThinking}` : `Gemini ${mode.short}`;
+    btn.setAttribute("aria-label", `모드 선택 도구 열기, 현재 ${labelText} 모드 사용 중`);
+    btn.innerHTML = `<span class="picker-text">${labelText}</span>`;
+  };
+
+  const removeMenu = (): void => {
+    doc.querySelector('gem-menu[data-test-id="gem-mode-menu"]')?.remove();
+  };
+
+  const renderMenu = (): void => {
+    removeMenu();
+    const menu = doc.createElement("gem-menu");
+    menu.setAttribute("role", "menu");
+    menu.setAttribute("data-test-id", "gem-mode-menu");
+    menu.setAttribute("data-visible", "true");
+
+    modes.forEach((mode, index) => {
+      const item = doc.createElement("gem-menu-item");
+      item.setAttribute("role", "menuitemradio");
+      item.setAttribute("data-mode-id", mode.id);
+      item.setAttribute("data-test-id", `bard-mode-option-${mode.id}`);
+      const selected = mode.id === activeModeId;
+      item.setAttribute("aria-checked", selected ? "true" : "false");
+      // Angular places .active on the first keyboard-focused item even when another mode is checked.
+      if (index === 0) {
+        item.classList.add("active");
+      }
+      if (selected) {
+        item.classList.add("selected");
+      }
+      item.innerHTML = `<gem-menu-item-content><div class="label-container"><span class="label"> ${mode.title} </span><div class="sublabel">${mode.desc}</div></div></gem-menu-item-content>`;
+      item.addEventListener("click", () => {
+        activeModeId = mode.id;
+        const btn = modeHost.querySelector("button");
+        if (btn) {
+          updatePickerButton(btn);
+        }
+        isOpen = false;
+        removeMenu();
+      });
+      menu.appendChild(item);
+    });
+
+    const currentMode = getCurrentMode();
+    if (currentMode.hasThinking) {
+      const sep = doc.createElement("mat-divider");
+      sep.setAttribute("role", "separator");
+      menu.appendChild(sep);
+
+      const section = doc.createElement("gem-menu-item");
+      section.setAttribute("value", "thinking_level");
+      section.setAttribute("role", "menuitem");
+      section.setAttribute("aria-expanded", thinkingExpanded ? "true" : "false");
+      section.className = thinkingExpanded ? "expandable active expanded" : "expandable";
+
+      const header = doc.createElement("gem-menu-item-content");
+      header.innerHTML = `<div class="label-container"><span class="label"> 사고 수준 </span></div>`;
+      header.addEventListener("click", () => {
+        thinkingExpanded = !thinkingExpanded;
+        renderMenu();
+      });
+      section.appendChild(header);
+
+      if (thinkingExpanded) {
+        const expandContent = doc.createElement("div");
+        expandContent.className = "expand-content";
+        for (const lvl of levels) {
+          const opt = doc.createElement("gem-menu-item");
+          opt.setAttribute("role", "menuitemradio");
+          const checked = lvl.label === activeThinking;
+          opt.setAttribute("aria-checked", checked ? "true" : "false");
+          if (checked) {
+            opt.classList.add("selected");
+          }
+          opt.innerHTML = `<gem-menu-item-content><div class="label-container"><span class="label"> ${lvl.label} </span><div class="sublabel">${lvl.desc}</div></div></gem-menu-item-content>`;
+          opt.addEventListener("click", () => {
+            activeThinking = lvl.label;
+            const btn = modeHost.querySelector("button");
+            if (btn) {
+              updatePickerButton(btn);
+            }
+            isOpen = false;
+            removeMenu();
+          });
+          expandContent.appendChild(opt);
+        }
+        section.appendChild(expandContent);
+      }
+
+      menu.appendChild(section);
+    }
+
+    modeHost.appendChild(menu);
+  };
+
+  const mountPicker = (): void => {
+    const wrapper = doc.createElement("div");
+    wrapper.setAttribute("data-test-id", "bard-mode-menu-button");
+    const btn = doc.createElement("button");
+    updatePickerButton(btn);
+    btn.addEventListener("click", () => {
+      if (isOpen) {
+        isOpen = false;
+        removeMenu();
+      } else {
+        isOpen = true;
+        renderMenu();
+      }
+    });
+    wrapper.appendChild(btn);
+    modeHost.appendChild(wrapper);
+  };
+
+  if (options?.mountPickerAfterMs && options.mountPickerAfterMs > 0) {
+    setTimeout(mountPicker, options.mountPickerAfterMs);
+  } else {
+    mountPicker();
+  }
+
+  doc.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && doc.querySelector('gem-menu[data-test-id="gem-mode-menu"]')) {
+      removeMenu();
+      if (!options?.escapeDesyncs) {
+        isOpen = false;
+      }
+    }
+  });
+
+  return {
+    dom,
+    getTriggerButton: () => modeHost.querySelector('[data-test-id="bard-mode-menu-button"] button')
+  };
+}
+
+describe("Gemini Web late-2026 gem-mode-menu", () => {
+  it("reads current model from aria-checked instead of .active and closes via trigger", async () => {
+    const { dom } = setupGemModeMenuDom({
+      initialModeId: "e6fa609c3fa255c0",
+      initialThinking: "보통",
+      escapeDesyncs: true
+    });
+    const doc = dom.window.document;
+    const win = dom.window as unknown as Window;
+
+    const firstList = await listModelsFromDom(doc, win, DEFAULT_SELECTORS, {
+      menuWaitTimeoutMs: 300
+    });
+    expect(firstList.currentModel).toBe("심층 분석");
+    expect(firstList.currentThinkingLevel).toBe("보통");
+    expect(firstList.hasSeparateThinkingControl).toBe(true);
+    expect(firstList.thinkingLevels.map((t) => t.label)).toEqual(["낮음", "보통", "높음"]);
+    expect(doc.querySelector('gem-menu[data-test-id="gem-mode-menu"]')).toBeNull();
+
+    // Repeat calls succeed because closing clicked the trigger instead of leaving isOpen desynced.
+    const secondList = await listModelsFromDom(doc, win, DEFAULT_SELECTORS, {
+      menuWaitTimeoutMs: 300
+    });
+    expect(secondList.currentModel).toBe("심층 분석");
+    expect(doc.querySelector('gem-menu[data-test-id="gem-mode-menu"]')).toBeNull();
+  });
+
+  it("recovers when an external Escape desyncs the menu toggle state", async () => {
+    const { dom, getTriggerButton } = setupGemModeMenuDom({
+      initialModeId: "56fdd199312815e2",
+      initialThinking: "낮음",
+      escapeDesyncs: true
+    });
+    const doc = dom.window.document;
+    const win = dom.window as unknown as Window;
+
+    getTriggerButton()!.click();
+    expect(doc.querySelector('gem-menu[data-test-id="gem-mode-menu"]')).not.toBeNull();
+    doc.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(doc.querySelector('gem-menu[data-test-id="gem-mode-menu"]')).toBeNull();
+
+    const selected = await selectModelInDom(
+      doc,
+      win,
+      DEFAULT_SELECTORS,
+      { model: "Carbon", thinkingLevel: "max" },
+      { menuWaitTimeoutMs: 600 }
+    );
+    expect(selected.selectedModel).toBe("코드 및 복잡한 작업");
+    expect(selected.selectedThinkingLevel).toBe("높음");
+    expect(selected.thinkingLevelApplied).toBe(true);
+    expect(selected.note).toContain('closest level "높음"');
+    expect(selected.availableModels.find((m) => m.selected)?.title).toBe("코드 및 복잡한 작업");
+  });
+
+  it("matches description aliases and maps off/max thinking levels", async () => {
+    const { dom } = setupGemModeMenuDom({ initialModeId: "e6fa609c3fa255c0", initialThinking: "보통" });
+    const doc = dom.window.document;
+    const win = dom.window as unknown as Window;
+
+    const hydrogen = await selectModelInDom(
+      doc,
+      win,
+      DEFAULT_SELECTORS,
+      { model: "Hydrogen", thinkingLevel: "off" },
+      { menuWaitTimeoutMs: 300 }
+    );
+    expect(hydrogen.selectedModel).toBe("일상생활 지원");
+    expect(hydrogen.selectedThinkingLevel).toBe("낮음");
+    expect(hydrogen.availableModels.find((m) => m.selected)?.title).toBe("일상생활 지원");
+
+    const neon = await selectModelInDom(
+      doc,
+      win,
+      DEFAULT_SELECTORS,
+      { model: "Neon" },
+      { menuWaitTimeoutMs: 300 }
+    );
+    expect(neon.selectedModel).toBe("심층 분석");
+
+    const carbon = await selectModelInDom(
+      doc,
+      win,
+      DEFAULT_SELECTORS,
+      { model: "4 카본" },
+      { menuWaitTimeoutMs: 300 }
+    );
+    expect(carbon.selectedModel).toBe("코드 및 복잡한 작업");
+  });
+
+  it("leaves Auto mode and applies thinkingLevel when thinkingLevel is requested alone", async () => {
+    const { dom } = setupGemModeMenuDom({ initialModeId: "8c46e95b1a07cecc" });
+    const doc = dom.window.document;
+    const win = dom.window as unknown as Window;
+
+    const res = await selectModelInDom(
+      doc,
+      win,
+      DEFAULT_SELECTORS,
+      { thinkingLevel: "high" },
+      { menuWaitTimeoutMs: 300 }
+    );
+    expect(res.selectedModel).toBe("코드 및 복잡한 작업");
+    expect(res.selectedThinkingLevel).toBe("높음");
+    expect(res.thinkingLevelApplied).toBe(true);
+    expect(res.availableModels.find((m) => m.selected)?.title).toBe("코드 및 복잡한 작업");
+    expect(res.availableThinkingLevels.find((t) => t.selected)?.label).toBe("높음");
+  });
+
+  it("waits for bard-mode-menu-button to mount after navigation", async () => {
+    const { dom } = setupGemModeMenuDom({ mountPickerAfterMs: 100 });
+    const doc = dom.window.document;
+    const win = dom.window as unknown as Window;
+
+    const listed = await listModelsFromDom(doc, win, DEFAULT_SELECTORS, {
+      pickerWaitTimeoutMs: 500,
+      menuWaitTimeoutMs: 300
+    });
+    expect(listed.currentModel).toBe("심층 분석");
+  });
+
+  it("retries up to three clicks when the first two clicks on a freshly mounted picker do not open", async () => {
+    const { dom, getTriggerButton } = setupGemModeMenuDom({ initialModeId: "e6fa609c3fa255c0" });
+    const doc = dom.window.document;
+    const win = dom.window as unknown as Window;
+    const trigger = getTriggerButton()!;
+    let clickCount = 0;
+
+    // Intercept the first two clicks in capture phase so only the third click reaches the menu toggle.
+    trigger.addEventListener(
+      "click",
+      (event) => {
+        clickCount += 1;
+        if (clickCount <= 2) {
+          event.stopImmediatePropagation();
+        }
+      },
+      true
+    );
+
+    const listed = await listModelsFromDom(doc, win, DEFAULT_SELECTORS, {
+      menuWaitTimeoutMs: 700
+    });
+    expect(clickCount).toBe(4); // 3 clicks to open + 1 click in closeActiveMenu
+    expect(listed.currentModel).toBe("심층 분석");
+    expect(doc.querySelector('gem-menu[data-test-id="gem-mode-menu"]')).toBeNull();
+  });
+});

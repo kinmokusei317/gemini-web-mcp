@@ -86,6 +86,13 @@ export interface AskContentData {
   selectedThinkingLevel?: string;
   thinkingLevelApplied?: boolean;
   modelNote?: string;
+  activeMode?: string;
+}
+
+export interface NewChatClickContentData {
+  clicked: boolean;
+  ready: boolean;
+  chatUrl: string;
 }
 
 export interface ListModelsContentData {

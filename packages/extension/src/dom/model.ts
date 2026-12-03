@@ -7,7 +7,7 @@ import { findFirst, isVisible, querySelectorAllDeep } from "./query.js";
 
 type WindowWithConstructors = Window & typeof globalThis;
 
-export type CanonicalModelIntent = "fast" | "thinking" | "pro" | "deep_think";
+export type CanonicalModelIntent = "auto" | "fast" | "thinking" | "pro" | "deep_think";
 export type CanonicalThinkingLevel =
   | "off"
   | "minimal"
@@ -27,6 +27,7 @@ export interface ModelSelectionErrorFactory {
 
 export interface ModelDomOptions {
   menuWaitTimeoutMs?: number;
+  pickerWaitTimeoutMs?: number;
   signal?: AbortSignal;
   checkPageIssue?: () => { code: "AUTH_REQUIRED" | "CHALLENGE_DETECTED"; message: string } | null;
   createError?: ModelSelectionErrorFactory;
@@ -53,6 +54,15 @@ export interface SelectModelDomResult {
 
 const EXCLUDED_TRIGGER_PATTERN =
   /(upload|attach|file|image|photo|mic|voice|account|profile|settings|sidebar|send|stop|copy|new chat|업로드|첨부|파일|이미지|마이크|음성|계정|프로필|설정|보내기|전송|중지|복사|새 채팅)/i;
+
+/**
+ * Containers that hold chat content, menus, or navigation. Buttons inside them are never
+ * model, thinking, or Deep Think toolbar controls. Example: a chat title in the sidebar
+ * can contain the words "Deep Think".
+ */
+const NON_TOOLBAR_CONTAINERS =
+  "model-response, user-query, .mat-mdc-menu-panel, [role='menu'], nav, [role='navigation'], " +
+  "side-navigation-v2, bard-sidenav, mat-sidenav, conversations-list, [role='dialog']";
 
 const GENERIC_MODEL_TOKENS = new Set([
   "gemini",
@@ -136,15 +146,22 @@ function isElementDisabled(el: Element): boolean {
   return el.classList.contains("disabled");
 }
 
+const SELECTION_ARIA_ATTRS = ["aria-checked", "aria-selected", "aria-pressed"] as const;
+
 function isOptionSelected(el: Element): boolean {
-  if (
-    el.getAttribute("aria-checked") === "true" ||
-    el.getAttribute("aria-selected") === "true" ||
-    el.getAttribute("aria-pressed") === "true"
-  ) {
-    return true;
+  let hasSelectionAttr = false;
+  for (const attr of SELECTION_ARIA_ATTRS) {
+    if (el.hasAttribute(attr)) {
+      hasSelectionAttr = true;
+      if (el.getAttribute(attr) === "true") {
+        return true;
+      }
+    }
   }
-  if (el.classList.contains("selected") || el.classList.contains("active")) {
+  if (hasSelectionAttr) {
+    return false;
+  }
+  if (el.classList.contains("selected")) {
     return true;
   }
   const icons = el.querySelectorAll("mat-icon");
@@ -159,6 +176,22 @@ function isOptionSelected(el: Element): boolean {
   return false;
 }
 
+function safeClosest(el: Element, selector: string): Element | null {
+  try {
+    return el.closest(selector);
+  } catch {
+    return null;
+  }
+}
+
+function safeMatches(el: Element, selector: string): boolean {
+  try {
+    return el.matches(selector);
+  } catch {
+    return false;
+  }
+}
+
 function normalizeText(value: string): string {
   return value
     .toLowerCase()
@@ -168,49 +201,54 @@ function normalizeText(value: string): string {
     .trim();
 }
 
+const MODEL_INTENT_KEYWORDS: Array<[CanonicalModelIntent, RegExp]> = [
+  ["deep_think", /(deep ?think|딥 ?씽크|깊은 사고)/],
+  ["auto", /(^auto$|^auto |auto mode|자동)/],
+  ["fast", /(flash|fast|빠른|빠름|lite|everyday|daily|일상|hydrogen|하이드로젠|수소)/],
+  ["thinking", /(thinking|사고|생각|reason|심층|분석|analysis|analy[sz]e|neon|네온)/],
+  ["pro", /(\bpro\b|프로|ultra|code|coding|코드|complex|복잡|carbon|카본)/]
+];
+
 /**
  * Map a model string or label to a canonical Gemini Web model intent.
+ * The keywords cover older labels (Fast, Thinking, Pro) and newer labels such as
+ * "일상생활 지원 (4 Hydrogen)", "심층 분석 (4 Neon)", and "코드 및 복잡한 작업 (4 Carbon)".
  */
 export function resolveModelIntent(value: string): CanonicalModelIntent | null {
   const norm = normalizeText(value);
   if (!norm) {
     return null;
   }
-
-  if (
-    norm.includes("deep think") ||
-    norm.includes("deepthink") ||
-    norm.includes("딥 씽크") ||
-    norm.includes("딥씽크") ||
-    norm.includes("깊은 사고")
-  ) {
-    return "deep_think";
+  for (const [intent, pattern] of MODEL_INTENT_KEYWORDS) {
+    if (pattern.test(norm)) {
+      return intent;
+    }
   }
-
-  if (
-    norm.includes("flash") ||
-    norm.includes("fast") ||
-    norm.includes("빠른") ||
-    norm.includes("빠름") ||
-    norm.includes("lite")
-  ) {
-    return "fast";
-  }
-
-  if (
-    norm.includes("thinking") ||
-    norm.includes("사고") ||
-    norm.includes("생각") ||
-    norm.includes("reason")
-  ) {
-    return "thinking";
-  }
-
-  if (norm.includes("pro") || norm.includes("프로") || norm.includes("ultra")) {
-    return "pro";
-  }
-
   return null;
+}
+
+function resolveOptionIntent(option: GeminiModelOption): CanonicalModelIntent | null {
+  return resolveModelIntent(option.title) ?? resolveModelIntent(option.description ?? "");
+}
+
+/**
+ * Alternative spellings for model tokens. Gemini Web transliterates some names in Korean.
+ */
+const TOKEN_ALIASES: Record<string, string[]> = {
+  carbon: ["카본"],
+  카본: ["carbon"],
+  neon: ["네온"],
+  네온: ["neon"],
+  hydrogen: ["하이드로젠", "수소"],
+  하이드로젠: ["hydrogen"],
+  수소: ["hydrogen"]
+};
+
+function tokenMatches(token: string, haystack: string): boolean {
+  if (haystack.includes(token)) {
+    return true;
+  }
+  return (TOKEN_ALIASES[token] ?? []).some((alias) => haystack.includes(alias));
 }
 
 /**
@@ -320,7 +358,7 @@ export function findModelPickerButton(
       if (!isVisible(el, win) || isElementDisabled(el)) {
         continue;
       }
-      if (el.closest("model-response, user-query, .mat-mdc-menu-panel, [role='menu']")) {
+      if (el.closest(NON_TOOLBAR_CONTAINERS)) {
         continue;
       }
       if (!specific) {
@@ -355,7 +393,7 @@ function findDeepThinkToggle(
       if (el === excludeEl || !isVisible(el, win) || isElementDisabled(el)) {
         continue;
       }
-      if (el.closest("model-response, user-query, .mat-mdc-menu-panel, [role='menu']")) {
+      if (el.closest(NON_TOOLBAR_CONTAINERS)) {
         continue;
       }
       return el;
@@ -367,7 +405,7 @@ function findDeepThinkToggle(
     if (el === excludeEl || !isVisible(el, win) || isElementDisabled(el)) {
       continue;
     }
-    if (el.closest("model-response, user-query, .mat-mdc-menu-panel, [role='menu']")) {
+    if (el.closest(NON_TOOLBAR_CONTAINERS)) {
       continue;
     }
     const combined = `${el.getAttribute("aria-label") ?? ""} ${getSingleLineLabel(el)}`;
@@ -397,7 +435,7 @@ function findThinkingLevelButton(
       ) {
         continue;
       }
-      if (el.closest("model-response, user-query, .mat-mdc-menu-panel, [role='menu']")) {
+      if (el.closest(NON_TOOLBAR_CONTAINERS)) {
         continue;
       }
       const label = `${el.getAttribute("aria-label") ?? ""} ${getSingleLineLabel(el)}`;
@@ -486,10 +524,10 @@ interface ParsedOptionEntry<T> {
 
 function parseMenuOptionElement(el: Element): GeminiModelOption {
   const titleEl = el.querySelector(
-    '[data-test-id*="title"], .mode-title, .title, .gds-label-l, .mat-mdc-menu-item-text > span:first-child'
+    '[data-test-id*="title"], .mode-title, .title, .label, .gds-label-l, .mat-mdc-menu-item-text > span:first-child'
   );
   const descEl = el.querySelector(
-    '[data-test-id*="description"], .mode-desc, .description, .subtitle, .gds-body-s'
+    '[data-test-id*="description"], .mode-desc, .description, .subtitle, .sublabel, .gds-body-s'
   );
 
   let title = titleEl ? getSingleLineLabel(titleEl) : "";
@@ -553,7 +591,14 @@ function collectModelMenuOptions(
   }
 
   const parsed: Array<ParsedOptionEntry<GeminiModelOption>> = [];
+  const sectionSelector = selectors.thinkingLevelSection.join(", ");
   for (const element of elements) {
+    if (sectionSelector && safeClosest(element, sectionSelector)) {
+      continue;
+    }
+    if (sectionSelector && safeMatches(element, sectionSelector)) {
+      continue;
+    }
     const option = parseMenuOptionElement(element);
     if (option.title.length > 0) {
       parsed.push({ element, option });
@@ -567,15 +612,19 @@ function parseThinkingLevelEntries(
 ): Array<ParsedOptionEntry<ThinkingLevelOption>> {
   const entries: Array<ParsedOptionEntry<ThinkingLevelOption>> = [];
   for (const element of elements) {
-    const label = getSingleLineLabel(element);
+    const labelEl = element.querySelector(".label, .mode-title, .title");
+    const descEl = element.querySelector(".sublabel, .mode-desc, .description, .subtitle");
+    const label = labelEl ? getSingleLineLabel(labelEl) : getSingleLineLabel(element);
     if (!label) {
       continue;
     }
+    const description = descEl ? getSingleLineLabel(descEl) : "";
     const normalized = normalizeThinkingLevel(label);
     entries.push({
       element,
       option: {
         label,
+        ...(description ? { description } : {}),
         ...(normalized ? { normalized } : {}),
         selected: isOptionSelected(element),
         disabled: isElementDisabled(element)
@@ -653,6 +702,40 @@ async function waitForDomPredicate<T>(
   });
 }
 
+function isGemMenuPanel(panel: Element): boolean {
+  return panel.tagName.toUpperCase() === "GEM-MENU" || panel.hasAttribute("data-visible");
+}
+
+async function waitForModelPickerButton(
+  doc: Document,
+  win: Window,
+  selectors: SelectorConfig,
+  options?: ModelDomOptions
+): Promise<Element> {
+  const makeError = options?.createError ?? defaultCreateError;
+  const pickerButton = await waitForDomPredicate(
+    doc,
+    win,
+    () => findModelPickerButton(doc, win, selectors),
+    options?.pickerWaitTimeoutMs ?? 10_000,
+    options?.signal
+  );
+  if (options?.signal?.aborted) {
+    throw makeError(
+      "CANCELLED",
+      "Request cancelled while waiting for the Gemini model picker button."
+    );
+  }
+  if (!pickerButton) {
+    const lateIssue = options?.checkPageIssue?.();
+    if (lateIssue) {
+      throw makeError(lateIssue.code, lateIssue.message);
+    }
+    throw makeError("SELECTOR_NOT_FOUND", "Could not find the Gemini model picker button.");
+  }
+  return pickerButton;
+}
+
 /**
  * Close any open model or thinking overlay menu cleanly.
  */
@@ -663,8 +746,27 @@ export async function closeActiveMenu(
   triggerButton?: Element | null
 ): Promise<void> {
   const view = win as WindowWithConstructors;
-  if (!findVisibleMenuPanel(doc, win, selectors)) {
+  const panel = findVisibleMenuPanel(doc, win, selectors);
+  if (!panel) {
     return;
+  }
+
+  if (
+    isGemMenuPanel(panel) &&
+    triggerButton &&
+    triggerButton.isConnected &&
+    triggerButton.getAttribute("aria-expanded") !== "false"
+  ) {
+    (triggerButton as HTMLElement).click();
+    const closedByTrigger = await waitForDomPredicate(
+      doc,
+      win,
+      () => (findVisibleMenuPanel(doc, win, selectors) ? null : true),
+      250
+    );
+    if (closedByTrigger) {
+      return;
+    }
   }
 
   const target = (doc.activeElement as Element | null) ?? doc.body ?? doc.documentElement;
@@ -731,10 +833,8 @@ async function openMenuAndCollectModelOptions(
   const timeoutMs = options?.menuWaitTimeoutMs ?? 1_500;
   const makeError = options?.createError ?? defaultCreateError;
 
-  let panel = findVisibleMenuPanel(doc, win, selectors);
-  if (!panel) {
-    (triggerButton as HTMLElement).click();
-    panel = await waitForDomPredicate(
+  const waitForMenuWithOptions = (waitMs: number): Promise<Element | null> =>
+    waitForDomPredicate(
       doc,
       win,
       () => {
@@ -745,9 +845,24 @@ async function openMenuAndCollectModelOptions(
         const entries = collectModelMenuOptions(visiblePanel, win, selectors);
         return entries.length > 0 ? visiblePanel : null;
       },
-      timeoutMs,
+      waitMs,
       options?.signal
     );
+
+  let panel = findVisibleMenuPanel(doc, win, selectors);
+  if (!panel) {
+    const deadline = Date.now() + timeoutMs;
+    const stepWaitMs = Math.min(400, Math.max(150, Math.floor(timeoutMs / 3)));
+    for (let attempt = 0; attempt < 3 && !panel && !options?.signal?.aborted; attempt += 1) {
+      if (findVisibleMenuPanel(doc, win, selectors)) {
+        panel = await waitForMenuWithOptions(Math.max(150, deadline - Date.now()));
+        break;
+      }
+      (triggerButton as HTMLElement).click();
+      const remainingMs = Math.max(150, deadline - Date.now());
+      const waitMs = attempt < 2 ? Math.min(stepWaitMs, remainingMs) : remainingMs;
+      panel = await waitForMenuWithOptions(waitMs);
+    }
   }
 
   if (options?.signal?.aborted) {
@@ -793,7 +908,7 @@ function scoreModelCandidate(
   }
 
   const qIntent = resolveModelIntent(query);
-  const titleIntent = resolveModelIntent(candidate.title);
+  const titleIntent = resolveOptionIntent(candidate);
 
   if (qIntent && titleIntent === qIntent) {
     score += 500;
@@ -808,17 +923,24 @@ function scoreModelCandidate(
     let matchedTitleTokens = 0;
     let matchedDescTokens = 0;
     for (const token of qTokens) {
-      if (titleNorm.includes(token)) {
+      if (tokenMatches(token, titleNorm)) {
         matchedTitleTokens += 1;
-      } else if (descNorm.includes(token)) {
+      } else if (tokenMatches(token, descNorm)) {
         matchedDescTokens += 1;
       }
     }
     if (matchedTitleTokens === qTokens.length) {
       score += 250;
+    } else if (matchedTitleTokens + matchedDescTokens === qTokens.length) {
+      // Example: "neon" or "4 Neon" matches the description line "4 Neon".
+      score += 220;
     } else {
       score += matchedTitleTokens * 120 + matchedDescTokens * 40;
     }
+  }
+
+  if (descNorm && (descNorm === qNorm || descNorm.includes(qNorm))) {
+    score += 200;
   }
 
   if (titleRaw.includes(qRaw) || titleNorm.includes(qNorm)) {
@@ -870,12 +992,23 @@ function pickBestModelEntry(
   };
 }
 
+const THINKING_RANK: Partial<Record<CanonicalThinkingLevel, number>> = {
+  off: 0,
+  minimal: 1,
+  low: 2,
+  medium: 3,
+  high: 4,
+  xhigh: 5
+};
+
 function pickThinkingEntry(
   requestedLevel: string,
-  entries: Array<ParsedOptionEntry<ThinkingLevelOption>>
+  entries: Array<ParsedOptionEntry<ThinkingLevelOption>>,
+  pickOptions?: { allowNearest?: boolean }
 ): {
   bestEnabled: ParsedOptionEntry<ThinkingLevelOption> | null;
   matchedDisabled: ParsedOptionEntry<ThinkingLevelOption> | null;
+  approximated: boolean;
 } {
   const reqRaw = requestedLevel.trim().toLowerCase();
   const reqNorm = normalizeThinkingLevel(requestedLevel);
@@ -892,7 +1025,7 @@ function pickThinkingEntry(
       score = 1000;
     } else if (reqNorm && labelNorm === reqNorm) {
       score = 600;
-    } else if (labelRaw.includes(reqRaw)) {
+    } else if (reqRaw.length > 0 && labelRaw.includes(reqRaw)) {
       score = 300;
     }
 
@@ -912,9 +1045,172 @@ function pickThinkingEntry(
     }
   }
 
+  if (!bestEnabled && pickOptions?.allowNearest && reqNorm && THINKING_RANK[reqNorm] !== undefined) {
+    // Example: "max" maps to "High" and "off" maps to "Low" when the page offers only three levels.
+    const wanted = THINKING_RANK[reqNorm] as number;
+    let nearest: { entry: ParsedOptionEntry<ThinkingLevelOption>; distance: number; rank: number } | null =
+      null;
+    for (const entry of entries) {
+      if (entry.option.disabled) {
+        continue;
+      }
+      const norm = (entry.option.normalized ?? normalizeThinkingLevel(entry.option.label)) as
+        | CanonicalThinkingLevel
+        | null;
+      const rank = norm ? THINKING_RANK[norm] : undefined;
+      if (rank === undefined) {
+        continue;
+      }
+      const distance = Math.abs(rank - wanted);
+      if (!nearest || distance < nearest.distance || (distance === nearest.distance && rank > nearest.rank)) {
+        nearest = { entry, distance, rank };
+      }
+    }
+    if (nearest) {
+      return { bestEnabled: nearest.entry, matchedDisabled: null, approximated: true };
+    }
+  }
+
   return {
     bestEnabled: bestEnabled?.entry ?? null,
-    matchedDisabled: matchedDisabled?.entry ?? null
+    matchedDisabled: matchedDisabled?.entry ?? null,
+    approximated: false
+  };
+}
+
+const THINKING_SECTION_LABEL = /(사고 수준|사고 깊이|추론 강도|추론 수준|thinking level|thinking|reasoning|effort)/i;
+
+/**
+ * Find a thinking-level section inside the mode menu.
+ * Newer Gemini Web builds show "사고 수준" (Thinking level) as an expandable item
+ * below the model options in the same menu.
+ */
+function findThinkingSection(panel: Element, win: Window, selectors: SelectorConfig): Element | null {
+  for (const selector of selectors.thinkingLevelSection) {
+    const hit = querySelectorAllDeep(panel, selector).find((el) => isVisible(el, win));
+    if (hit) {
+      return hit;
+    }
+  }
+  const candidates = querySelectorAllDeep(panel, '[role="menuitem"]').filter((el) => isVisible(el, win));
+  for (const el of candidates) {
+    const labelEl = el.querySelector(".label") ?? el;
+    const label = getSingleLineLabel(labelEl);
+    const expandable = el.hasAttribute("aria-expanded") || el.querySelector('[role="menuitemradio"]') !== null;
+    if (expandable && THINKING_SECTION_LABEL.test(label)) {
+      return el;
+    }
+  }
+  return null;
+}
+
+function getSectionOptionElements(section: Element, win: Window): Element[] {
+  return querySelectorAllDeep(section, '[role="menuitemradio"], [role="option"], [role="radio"]').filter(
+    (el) => el !== section && isVisible(el, win)
+  );
+}
+
+function sectionHeader(section: Element): Element {
+  for (const child of Array.from(section.children)) {
+    const tag = child.tagName.toUpperCase();
+    if (tag === "GEM-MENU-ITEM-CONTENT" || child.classList.contains("menu-item-content")) {
+      return child;
+    }
+  }
+  return section;
+}
+
+async function expandThinkingSection(
+  doc: Document,
+  win: Window,
+  section: Element,
+  options?: ModelDomOptions
+): Promise<{ elements: Element[]; expandedByUs: boolean }> {
+  const existing = getSectionOptionElements(section, win);
+  if (existing.length > 0) {
+    return { elements: existing, expandedByUs: false };
+  }
+  (sectionHeader(section) as HTMLElement).click();
+  const found = await waitForDomPredicate(
+    doc,
+    win,
+    () => {
+      const els = getSectionOptionElements(section, win);
+      return els.length > 0 ? els : null;
+    },
+    options?.menuWaitTimeoutMs ?? 1_500,
+    options?.signal
+  );
+  return { elements: found ?? [], expandedByUs: true };
+}
+
+async function readEmbeddedThinkingLevels(
+  doc: Document,
+  win: Window,
+  selectors: SelectorConfig,
+  panel: Element,
+  options?: ModelDomOptions
+): Promise<Array<ParsedOptionEntry<ThinkingLevelOption>> | null> {
+  const section = findThinkingSection(panel, win, selectors);
+  if (!section) {
+    return null;
+  }
+  const { elements, expandedByUs } = await expandThinkingSection(doc, win, section, options);
+  const entries = parseThinkingLevelEntries(elements);
+  if (expandedByUs && section.isConnected) {
+    // Restore the collapsed state that the user chose.
+    (sectionHeader(section) as HTMLElement).click();
+  }
+  return entries;
+}
+
+async function trySelectEmbeddedThinking(
+  doc: Document,
+  win: Window,
+  selectors: SelectorConfig,
+  requestedThinking: string,
+  options?: ModelDomOptions
+): Promise<{ label: string; available: ThinkingLevelOption[]; note?: string } | null> {
+  const makeError = options?.createError ?? defaultCreateError;
+  const picker = findModelPickerButton(doc, win, selectors);
+  if (!picker) {
+    return null;
+  }
+  const { panel } = await openMenuAndCollectModelOptions(doc, win, selectors, picker, options);
+  const section = findThinkingSection(panel, win, selectors);
+  if (!section) {
+    await closeActiveMenu(doc, win, selectors, picker);
+    return null;
+  }
+
+  const { elements } = await expandThinkingSection(doc, win, section, options);
+  const entries = parseThinkingLevelEntries(elements);
+  const available = entries.map((e) => e.option);
+  const match = pickThinkingEntry(requestedThinking, entries, { allowNearest: true });
+  if (!match.bestEnabled) {
+    await closeActiveMenu(doc, win, selectors, picker);
+    const reason = match.matchedDisabled
+      ? `Thinking level "${match.matchedDisabled.option.label}" is disabled.`
+      : `Thinking level "${requestedThinking}" was not found.`;
+    throw makeError("MODEL_NOT_FOUND", reason, { availableThinkingLevels: available });
+  }
+
+  const chosen = match.bestEnabled;
+  if (chosen.option.selected) {
+    await closeActiveMenu(doc, win, selectors, picker);
+  } else {
+    await clickMenuOptionAndClose(doc, win, selectors, chosen.element, picker, options);
+  }
+
+  const label = chosen.option.label;
+  return {
+    label,
+    available: available.map((o) => ({ ...o, selected: o.label === label })),
+    ...(match.approximated
+      ? {
+          note: `Thinking level "${requestedThinking}" is not offered. Selected the closest level "${label}".`
+        }
+      : {})
   };
 }
 
@@ -940,7 +1236,7 @@ function pickIntegratedModelQueryForThinking(
   const prefs = preferenceOrder[canonical];
   for (const intent of prefs) {
     const match = entries.find(
-      (entry) => !entry.option.disabled && resolveModelIntent(entry.option.title) === intent
+      (entry) => !entry.option.disabled && resolveOptionIntent(entry.option) === intent
     );
     if (match) {
       return match;
@@ -1062,26 +1358,33 @@ export async function listGeminiModels(
   }
 
   const chatUrl = win.location?.href ?? doc.URL ?? "https://gemini.google.com/app";
-  const pickerButton = findModelPickerButton(doc, win, selectors);
-  if (!pickerButton) {
-    throw makeError(
-      "SELECTOR_NOT_FOUND",
-      "Could not find the Gemini model picker button."
-    );
-  }
+  const pickerButton = await waitForModelPickerButton(doc, win, selectors, options);
 
   const triggerLabel = getSingleLineLabel(pickerButton) || null;
-  const { entries } = await openMenuAndCollectModelOptions(
+  const { panel, entries } = await openMenuAndCollectModelOptions(
     doc,
     win,
     selectors,
     pickerButton,
     options
   );
+  const embeddedThinking = await readEmbeddedThinkingLevels(doc, win, selectors, panel, options);
   await closeActiveMenu(doc, win, selectors, pickerButton);
 
   const models = entries.map((entry) => entry.option);
   const selectedModel = models.find((m) => m.selected)?.title ?? triggerLabel;
+
+  if (embeddedThinking && embeddedThinking.length > 0) {
+    const levels = embeddedThinking.map((entry) => entry.option);
+    return {
+      chatUrl,
+      currentModel: selectedModel,
+      currentThinkingLevel: levels.find((level) => level.selected)?.label ?? null,
+      models,
+      thinkingLevels: levels,
+      hasSeparateThinkingControl: true
+    };
+  }
 
   const thinkingState = await readThinkingControlState(
     doc,
@@ -1143,13 +1446,7 @@ export async function selectModelAndThinking(
   }
 
   const chatUrl = win.location?.href ?? doc.URL ?? "https://gemini.google.com/app";
-  const pickerButton = findModelPickerButton(doc, win, selectors);
-  if (!pickerButton) {
-    throw makeError(
-      "SELECTOR_NOT_FOUND",
-      "Could not find the Gemini model picker button."
-    );
-  }
+  const pickerButton = await waitForModelPickerButton(doc, win, selectors, options);
 
   let selectedModel: string | null = getSingleLineLabel(pickerButton) || null;
   let availableModels: GeminiModelOption[] = [];
@@ -1187,6 +1484,7 @@ export async function selectModelAndThinking(
 
     selectedModel =
       match.bestEnabled.option.title || getSingleLineLabel(pickerButton) || null;
+    availableModels = availableModels.map((m) => ({ ...m, selected: m.title === selectedModel }));
   }
 
   if (requestedThinking) {
@@ -1315,6 +1613,20 @@ export async function selectModelAndThinking(
       }
     }
 
+    // Thinking-level section inside the mode menu (Gemini Web layout from late 2026).
+    const embedded = await trySelectEmbeddedThinking(doc, win, selectors, requestedThinking, options);
+    if (embedded) {
+      return {
+        chatUrl,
+        selectedModel,
+        selectedThinkingLevel: embedded.label,
+        thinkingLevelApplied: true,
+        availableModels,
+        availableThinkingLevels: embedded.available,
+        ...(embedded.note ? { note: embedded.note } : {})
+      };
+    }
+
     // Integrated mode-menu fallback when no dedicated thinking control is present.
     if (!requestedModel) {
       const { entries: freshEntries } = await openMenuAndCollectModelOptions(
@@ -1345,6 +1657,30 @@ export async function selectModelAndThinking(
       );
 
       selectedModel = mapped.option.title;
+      availableModels = availableModels.map((m) => ({ ...m, selected: m.title === selectedModel }));
+
+      // Check whether the newly selected mode exposes an embedded thinking-level section.
+      const embeddedAfterSwitch = await trySelectEmbeddedThinking(
+        doc,
+        win,
+        selectors,
+        requestedThinking,
+        options
+      );
+      if (embeddedAfterSwitch) {
+        return {
+          chatUrl,
+          selectedModel,
+          selectedThinkingLevel: embeddedAfterSwitch.label,
+          thinkingLevelApplied: true,
+          availableModels,
+          availableThinkingLevels: embeddedAfterSwitch.available,
+          note:
+            embeddedAfterSwitch.note ??
+            `Switched to Gemini mode "${selectedModel}" and selected thinking level "${embeddedAfterSwitch.label}".`
+        };
+      }
+
       selectedThinkingLevel = mapped.option.title;
       thinkingLevelApplied = true;
       note = `Mapped thinking level "${requestedThinking}" to integrated Gemini mode "${mapped.option.title}".`;

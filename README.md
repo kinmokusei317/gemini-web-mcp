@@ -8,7 +8,7 @@ The workspace contains three packages:
 
 1. `packages/protocol`: Shared TypeScript message types, error codes, and DOM selector definitions.
 2. `packages/backend`: Local HTTP and WebSocket hub daemon, CLI, and MCP server (`stdio` and Streamable HTTP).
-3. `packages/extension`: Chromium Manifest V3 extension for Brave, Chrome, Edge, and Arc.
+3. `packages/extension`: Chromium Manifest V3 extension for Aside Browser, Brave, Chrome, Edge, and Arc.
 
 Data flows in this sequence:
 
@@ -25,12 +25,13 @@ Data flows in this sequence:
 - The local token lives in `~/.config/agy-gemini-web/token` with file mode `0600`.
 - HTTP API endpoints and `/mcp` require an `Authorization: Bearer <token>` header.
 - The extension does not bypass login gates or verification challenges. When Gemini requests authentication or human verification, the bridge returns `AUTH_REQUIRED` or `CHALLENGE_DETECTED`.
+- When Gemini does not start a new turn after submission, the bridge returns `SUBMIT_FAILED`. When Gemini shows an internal error reply, the bridge returns `GEMINI_ERROR`.
 
 ## Prerequisites
 
 - Node.js 20 or newer
 - `pnpm`
-- Brave, Chrome, Edge, or another Chromium browser signed in to `https://gemini.google.com`
+- Aside Browser, Brave, Chrome, Edge, or another Chromium browser signed in to `https://gemini.google.com`
 
 ## Installation and Build
 
@@ -69,25 +70,25 @@ agy mcp list
 
 ## Available MCP Tools
 
-- `gemini_ask`: Send a prompt to Gemini Web and return the Markdown answer. Accepts optional `model` and `thinkingLevel`.
-- `gemini_new_chat`: Open a new chat session in Gemini Web. Accepts optional `model` and `thinkingLevel`.
+- `gemini_ask`: Send a prompt to Gemini Web and return the Markdown answer. Accepts optional `model`, `thinkingLevel`, `newChat`, `chatUrl`, `tabId`, `openNewTab`, `focusTab`, `includeThoughts`, and `timeoutSeconds`.
+- `gemini_new_chat`: Open a new chat session in Gemini Web. Accepts optional `model`, `thinkingLevel`, `tabId`, `openNewTab`, and `focusTab`.
 - `gemini_list_models`: List available Gemini Web models and thinking controls on the active tab.
 - `gemini_select_model`: Select a Gemini Web model and thinking level on the target tab.
 - `gemini_read_chat`: Read messages from an open Gemini chat as Markdown.
-- `gemini_stop`: Stop the active Gemini response generation.
-- `gemini_status`: Return hub status, open Gemini tabs, and recent hub logs.
+- `gemini_stop`: Stop the active Gemini response generation and cancel the active bridge command.
+- `gemini_status`: Return hub status, open Gemini tabs, and recent hub logs. Accepts optional `logLimit` (defaults to `10`).
 - `gemini_inspect_dom`: Inspect DOM selector matches and page auth state.
 
 ## Model and Thinking-Level Selection
 
-Pass `model` (`fast`, `thinking`, `pro`, `deep-think`, or a shown Gemini Web label) and `thinkingLevel` (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `auto`) to `gemini_ask`, `gemini_new_chat`, or `gemini_select_model`.
+Pass `model` (`auto`, `fast`, `thinking`, `pro`, `deep-think`, `Hydrogen`, `Neon`, `Carbon`, or a shown Gemini Web label) and `thinkingLevel` (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `auto`) to `gemini_ask`, `gemini_new_chat`, or `gemini_select_model`.
 
 You can also set default environment variables for the hub daemon:
 
 - `GEMINI_WEB_DEFAULT_MODEL`: Default model applied when `gemini_ask` omits `model`.
 - `GEMINI_WEB_DEFAULT_THINKING_LEVEL`: Default thinking level applied when `gemini_ask` omits `thinkingLevel`.
 
-When the Gemini Web page provides only an integrated mode menu without a separate thinking control, `thinkingLevel` maps to the closest integrated mode when you omit `model`.
+Gemini Web can expose an embedded `사고 수준` (thinking level) section inside the mode menu with `low`, `medium`, and `high` options. When a mode offers those three options, `off` and `minimal` map to `low`, and `xhigh` and `max` map to `high`. When the page starts in `자동 모드` (Auto mode) and you pass only `thinkingLevel`, the bridge switches to a compatible mode first and applies that level. When the page provides only an integrated mode menu without a thinking control, `thinkingLevel` maps to the closest integrated mode when you omit `model`.
 
 ## CLI Usage
 
@@ -97,9 +98,11 @@ The backend package includes the `agy-gemini-web` CLI:
 node packages/backend/dist/cli.js status
 node packages/backend/dist/cli.js models
 node packages/backend/dist/cli.js select-model --model pro --thinking-level high
-node packages/backend/dist/cli.js ask "Summarize this topic." --new --model pro --thinking-level high
-node packages/backend/dist/cli.js read --last 4
-node packages/backend/dist/cli.js inspect
+node packages/backend/dist/cli.js new-chat --model fast --thinking-level low --new-tab --focus
+node packages/backend/dist/cli.js ask "Summarize this topic." --new --model pro --thinking-level high --thoughts --focus
+node packages/backend/dist/cli.js read --last 4 --thoughts
+node packages/backend/dist/cli.js stop --tab 123
+node packages/backend/dist/cli.js inspect --url "https://gemini.google.com/app/example"
 node packages/backend/dist/cli.js daemon stop
 ```
 

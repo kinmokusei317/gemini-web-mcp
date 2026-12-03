@@ -109,4 +109,58 @@ describe("domToMarkdown", () => {
     expect(renderHtml(html, true)).toContain("Final answer.");
     expect(renderHtml(html, true)).not.toContain("Copy");
   });
+
+  it("ignores hidden code-execution blocks next to visible code blocks", () => {
+    const html = `
+      <message-content>
+        <response-element>
+          <code-block>
+            <div class="code-block" style="height: 0px; margin: 0px; display: none;">
+              <div class="code-block-decoration"><span>Python</span></div>
+              <pre><code class="code-container">print("internal scratchpad")</code></pre>
+            </div>
+          </code-block>
+        </response-element>
+        <p>Result: 42.</p>
+        <code-block>
+          <div class="code-block">
+            <div class="code-block-decoration"><span>Python</span></div>
+            <pre><code class="code-container">print(42)</code></pre>
+          </div>
+        </code-block>
+      </message-content>
+    `;
+
+    for (const includeThoughts of [false, true]) {
+      const md = renderHtml(html, includeThoughts);
+      expect(md).not.toContain("internal scratchpad");
+      expect(md).toContain("Result: 42.");
+      expect(md).toContain("```python\nprint(42)\n```");
+    }
+  });
+
+  it("strips table-footer controls and cdk-visually-hidden labels while keeping table and math", () => {
+    const html = `
+      <table-block>
+        <div class="table-content">
+          <table>
+            <thead><tr><th>Item</th><th>Value</th></tr></thead>
+            <tbody><tr><td>Cat</td><td>Meow</td></tr></tbody>
+          </table>
+        </div>
+        <div class="table-footer">
+          <button aria-label="옵션 더보기">옵션 더보기</button>
+          <span>Export to Sheets</span>
+        </div>
+      </table-block>
+      <span class="cdk-visually-hidden">Screen reader only</span>
+      <div class="math-block" data-math="S_5 = 28">fallback text</div>
+    `;
+
+    const md = renderHtml(html);
+    expect(md).toContain("| Item | Value |\n| --- | --- |\n| Cat | Meow |");
+    expect(md).not.toContain("Export to Sheets");
+    expect(md).not.toContain("Screen reader only");
+    expect(md).toContain("$$\nS_5 = 28\n$$");
+  });
 });

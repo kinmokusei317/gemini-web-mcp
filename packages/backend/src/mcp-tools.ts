@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { APP_VERSION } from "./config.js";
+import type { HubStatus } from "@agy-gemini-web/protocol";
 import { HubCommandError, type GeminiExecutor } from "./executor.js";
 
 function formatToolError(err: unknown): {
@@ -19,6 +20,10 @@ function formatToolError(err: unknown): {
         "Run gemini_inspect_dom to inspect selector matches on the active Gemini page.",
       MODEL_NOT_FOUND:
         "Run gemini_list_models to list available models and thinking levels on this page.",
+      SUBMIT_FAILED:
+        "Gemini did not start a new turn. Run gemini_read_chat to check the chat, run gemini_stop if an older answer is still streaming, then retry.",
+      GEMINI_ERROR:
+        "Gemini Web reported an internal error. Retry the prompt, or start a new chat with newChat=true, or select another model.",
       TIMEOUT: "Wait or increase timeoutSeconds, or run gemini_read_chat to read partial output.",
       CANCELLED: "The caller cancelled the request.",
       TAB_ERROR: "Open https://gemini.google.com in a browser tab and retry.",
@@ -51,6 +56,24 @@ function formatToolError(err: unknown): {
   };
 }
 
+const MODEL_DESCRIPTION =
+  "Gemini Web mode to select before the prompt. Use an alias (auto, fast, thinking, pro), " +
+  "a model name from the menu (for example \"Neon\" or \"Carbon\"), or a menu label from gemini_list_models. " +
+  "Omit to keep the current mode.";
+
+const THINKING_DESCRIPTION =
+  "Thinking level (reasoning effort) to select: low, medium, or high. " +
+  "Other values map to the closest level that the page offers: off and minimal map to low, xhigh and max map to high. " +
+  "Omit to keep the current level.";
+
+function formatStatus(status: HubStatus, logLimit: number): HubStatus {
+  const limit = Math.max(0, Math.floor(logLimit));
+  return {
+    ...status,
+    logs: limit === 0 ? [] : status.logs.slice(-limit)
+  };
+}
+
 /**
  * Register all Gemini Web MCP tools on a McpServer instance.
  */
@@ -58,19 +81,23 @@ export function registerGeminiTools(server: McpServer, executor: GeminiExecutor)
   server.registerTool(
     "gemini_ask",
     {
-      description: "Send a prompt to the Gemini web app and return the response as Markdown.",
+      description:
+        "Send a prompt to the Gemini web app in the user's browser and return the answer as Markdown. " +
+        "By default the prompt continues the chat that is open in the Gemini tab. " +
+        "Set newChat=true for an unrelated question. To continue a specific conversation in later calls, " +
+        "pass the Chat URL from the previous answer footer as chatUrl.",
       inputSchema: z.object({
         prompt: z.string().min(1).describe("Prompt text to send to Gemini."),
-        model: z
+        model: z.string().optional().describe(MODEL_DESCRIPTION),
+        thinkingLevel: z.string().optional().describe(THINKING_DESCRIPTION),
+        newChat: z
+          .boolean()
+          .optional()
+          .describe("Start a new empty chat before you send the prompt. Default: false (continue the open chat)."),
+        chatUrl: z
           .string()
           .optional()
-          .describe("Target Gemini Web model name or alias (fast, thinking, pro, deep-think)."),
-        thinkingLevel: z
-          .string()
-          .optional()
-          .describe("Target thinking level (off, minimal, low, medium, high, xhigh, max, auto)."),
-        newChat: z.boolean().optional().describe("Start a new chat before you send the prompt."),
-        chatUrl: z.string().optional().describe("Target Gemini chat URL to open or reuse."),
+          .describe("Gemini chat URL to continue, for example the Chat URL of an earlier answer."),
         tabId: z.number().int().optional().describe("Target browser tab ID."),
         timeoutSeconds: z
           .number()
@@ -117,6 +144,9 @@ export function registerGeminiTools(server: McpServer, executor: GeminiExecutor)
         if (result.selectedModel) {
           footerLines.push(`Model: ${result.selectedModel}`);
         }
+        if (result.activeMode) {
+          footerLines.push(`Active Mode: ${result.activeMode}`);
+        }
         if (result.selectedThinkingLevel !== undefined) {
           footerLines.push(
             `Thinking Level: ${result.selectedThinkingLevel} (applied=${Boolean(result.thinkingLevelApplied)})`
@@ -149,14 +179,8 @@ export function registerGeminiTools(server: McpServer, executor: GeminiExecutor)
           .optional()
           .describe("Open a new browser tab instead of reusing an open tab."),
         focusTab: z.boolean().optional().describe("Focus the Gemini tab."),
-        model: z
-          .string()
-          .optional()
-          .describe("Target Gemini Web model name or alias."),
-        thinkingLevel: z
-          .string()
-          .optional()
-          .describe("Target thinking level (off, minimal, low, medium, high, xhigh, max, auto).")
+        model: z.string().optional().describe(MODEL_DESCRIPTION),
+        thinkingLevel: z.string().optional().describe(THINKING_DESCRIPTION)
       })
     },
     async (args) => {
@@ -216,7 +240,8 @@ export function registerGeminiTools(server: McpServer, executor: GeminiExecutor)
   server.registerTool(
     "gemini_stop",
     {
-      description: "Stop the active Gemini response generation in the browser.",
+      description:
+        "Stop the active Gemini response generation in the browser and cancel the active bridge request.",
       inputSchema: z.object({
         tabId: z.number().int().optional().describe("Target browser tab ID."),
         chatUrl: z.string().optional().describe("Target Gemini chat URL.")
@@ -241,11 +266,19 @@ export function registerGeminiTools(server: McpServer, executor: GeminiExecutor)
     "gemini_status",
     {
       description: "Get the bridge connection state, open Gemini tabs, and recent hub logs.",
-      inputSchema: z.object({})
+      inputSchema: z.object({
+        logLimit: z
+          .number()
+          .int()
+          .min(0)
+          .max(100)
+          .optional()
+          .describe("Maximum number of recent hub log entries to return. Defaults to 10.")
+      })
     },
-    async () => {
+    async (args) => {
       try {
-        const result = await executor.status();
+        const result = formatStatus(await executor.status(), args.logLimit ?? 10);
         return {
           content: [{ type: "text", text: JSON.stringify(result, null, 2) }]
         };
@@ -282,7 +315,8 @@ export function registerGeminiTools(server: McpServer, executor: GeminiExecutor)
   server.registerTool(
     "gemini_list_models",
     {
-      description: "List available Gemini Web models and thinking controls on the active tab.",
+      description:
+        "List the Gemini Web models (modes) and thinking levels that the active tab offers, and show which ones are selected.",
       inputSchema: z.object({
         tabId: z.number().int().optional().describe("Target browser tab ID."),
         chatUrl: z.string().optional().describe("Target Gemini chat URL.")
@@ -306,16 +340,11 @@ export function registerGeminiTools(server: McpServer, executor: GeminiExecutor)
   server.registerTool(
     "gemini_select_model",
     {
-      description: "Select a Gemini Web model and thinking level on the target tab.",
+      description:
+        "Select a Gemini Web model and thinking level on the target tab. The selection stays active for later prompts.",
       inputSchema: z.object({
-        model: z
-          .string()
-          .optional()
-          .describe("Target Gemini Web model name or alias."),
-        thinkingLevel: z
-          .string()
-          .optional()
-          .describe("Target thinking level (off, minimal, low, medium, high, xhigh, max, auto)."),
+        model: z.string().optional().describe(MODEL_DESCRIPTION),
+        thinkingLevel: z.string().optional().describe(THINKING_DESCRIPTION),
         tabId: z.number().int().optional().describe("Target browser tab ID."),
         chatUrl: z.string().optional().describe("Target Gemini chat URL.")
       })

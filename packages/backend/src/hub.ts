@@ -96,6 +96,8 @@ function statusCodeForError(code: BridgeError["code"]): number {
       return 409;
     case "SELECTOR_NOT_FOUND":
     case "TAB_ERROR":
+    case "SUBMIT_FAILED":
+    case "GEMINI_ERROR":
       return 502;
     case "INTERNAL_ERROR":
     default:
@@ -684,6 +686,12 @@ export class HubServer implements GeminiExecutor {
         message: "Prompt text must not be empty."
       });
     }
+    if (payload.newChat && payload.chatUrl) {
+      throw new HubCommandError({
+        code: "INTERNAL_ERROR",
+        message: "Do not pass both newChat=true and chatUrl."
+      });
+    }
     const effectivePayload: AskPayload = {
       ...payload,
       ...(payload.model === undefined && this.config.defaultModel
@@ -710,8 +718,10 @@ export class HubServer implements GeminiExecutor {
 
   async stop(payload: StopPayload = {}): Promise<StopResult> {
     const activeState = this.queue.getState();
+    let cancelledCommands = 0;
     if (activeState.activeId) {
       this.queue.cancel(activeState.activeId, "Stopped by user request.");
+      cancelledCommands += 1;
     }
     if (!this.activeExtension) {
       throw new HubCommandError({
@@ -719,12 +729,17 @@ export class HubServer implements GeminiExecutor {
         message: "No browser extension is connected to the hub."
       });
     }
-    return this.dispatchCommand(
+    const result = await this.dispatchCommand(
       crypto.randomUUID(),
       "stop",
       payload,
       15_000
     );
+    return {
+      ...result,
+      stopped: result.stopped || cancelledCommands > 0,
+      cancelledCommands
+    };
   }
 
   async status(): Promise<HubStatus> {

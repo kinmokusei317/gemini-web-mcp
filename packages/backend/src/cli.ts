@@ -13,19 +13,22 @@ function printUsage(): void {
     "  status                               Show hub and extension status",
     "  ask <prompt> [options]               Send a prompt to Gemini Web",
     "    --new                              Start a new Gemini chat",
+    "    --new-tab                          Open a new browser tab",
+    "    --focus                            Focus the target browser tab",
     "    --model <name>                     Select Gemini Web model or alias",
-    "    --thinking-level <level>           Select thinking level (off..xhigh/max)",
+    "    --thinking-level <level>           Select thinking level (low, medium, high)",
     "    --effort <level>                   Alias for --thinking-level",
     "    --url <chatUrl>                    Target a specific chat URL",
     "    --tab <tabId>                      Target a specific browser tab ID",
     "    --timeout <seconds>                Set timeout in seconds (default: 180)",
     "    --thoughts                         Include Gemini thoughts if available",
-    "  new-chat [--model <name>]            Start a new chat in Gemini Web",
+    "  new-chat [options]                   Start a new chat in Gemini Web",
+    "    --model <name> --thinking-level <level> --tab <tabId> --new-tab --focus",
     "  models [--url <url>] [--tab <id>]    List available Gemini models",
     "  select-model [options]               Select model and thinking level",
-    "  read [--url <url>] [--last <n>]      Read messages from the active chat",
-    "  stop                                 Stop the active generation",
-    "  inspect                              Run DOM selector diagnostics",
+    "  read [--url <url>] [--tab <id>] [--last <n>] [--thoughts]  Read chat messages",
+    "  stop [--url <url>] [--tab <id>]      Stop the active generation",
+    "  inspect [--url <url>] [--tab <id>]   Run DOM selector diagnostics",
     "  token                                Print the local auth token path and value",
     "  daemon <start|stop|status>           Manage the background hub daemon"
   ];
@@ -138,6 +141,8 @@ async function main(): Promise<void> {
 
   if (command === "ask") {
     const newChat = rest.includes("--new");
+    const openNewTab = rest.includes("--new-tab");
+    const focusTab = rest.includes("--focus");
     const includeThoughts = rest.includes("--thoughts");
     const model = getOptionValue(rest, "--model");
     const thinkingLevel =
@@ -166,6 +171,8 @@ async function main(): Promise<void> {
       model,
       thinkingLevel,
       newChat,
+      openNewTab,
+      focusTab,
       chatUrl,
       tabId: tabRaw ? Number.parseInt(tabRaw, 10) : undefined,
       timeoutMs: timeoutRaw ? Number.parseInt(timeoutRaw, 10) * 1000 : undefined,
@@ -184,6 +191,9 @@ async function main(): Promise<void> {
     if (result.selectedModel) {
       footerLines.push(`Model: ${result.selectedModel}`);
     }
+    if (result.activeMode) {
+      footerLines.push(`Active Mode: ${result.activeMode}`);
+    }
     if (result.selectedThinkingLevel !== undefined) {
       footerLines.push(
         `Thinking Level: ${result.selectedThinkingLevel} (applied=${Boolean(result.thinkingLevelApplied)})`
@@ -197,6 +207,8 @@ async function main(): Promise<void> {
   }
 
   if (command === "new-chat") {
+    const openNewTab = rest.includes("--new-tab");
+    const focusTab = rest.includes("--focus");
     const model = getOptionValue(rest, "--model");
     const thinkingLevel =
       getOptionValue(rest, "--thinking-level") ?? getOptionValue(rest, "--effort");
@@ -204,6 +216,8 @@ async function main(): Promise<void> {
     const result = await client.newChat({
       model,
       thinkingLevel,
+      openNewTab,
+      focusTab,
       tabId: tabRaw ? Number.parseInt(tabRaw, 10) : undefined
     });
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
@@ -249,23 +263,35 @@ async function main(): Promise<void> {
     const chatUrl = getOptionValue(rest, "--url");
     const lastRaw = getOptionValue(rest, "--last");
     const tabRaw = getOptionValue(rest, "--tab");
+    const includeThoughts = rest.includes("--thoughts");
     const result = await client.readChat({
       chatUrl,
       tabId: tabRaw ? Number.parseInt(tabRaw, 10) : undefined,
-      lastN: lastRaw ? Number.parseInt(lastRaw, 10) : undefined
+      lastN: lastRaw ? Number.parseInt(lastRaw, 10) : undefined,
+      includeThoughts
     });
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
     return;
   }
 
   if (command === "stop") {
-    const result = await client.stop({});
+    const chatUrl = getOptionValue(rest, "--url");
+    const tabRaw = getOptionValue(rest, "--tab");
+    const result = await client.stop({
+      chatUrl,
+      tabId: tabRaw ? Number.parseInt(tabRaw, 10) : undefined
+    });
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
     return;
   }
 
   if (command === "inspect") {
-    const result = await client.inspectDom({});
+    const chatUrl = getOptionValue(rest, "--url");
+    const tabRaw = getOptionValue(rest, "--tab");
+    const result = await client.inspectDom({
+      chatUrl,
+      tabId: tabRaw ? Number.parseInt(tabRaw, 10) : undefined
+    });
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
     return;
   }
@@ -277,6 +303,9 @@ async function main(): Promise<void> {
 main().catch((err) => {
   if (err instanceof HubCommandError) {
     process.stderr.write(`Error [${err.code}]: ${err.message}\n`);
+    if (err.details) {
+      process.stderr.write(`Details: ${JSON.stringify(err.details)}\n`);
+    }
     if (err.partialText) {
       process.stderr.write(`Partial text:\n${err.partialText}\n`);
     }

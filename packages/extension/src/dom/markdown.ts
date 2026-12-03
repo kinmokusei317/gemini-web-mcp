@@ -16,13 +16,23 @@ const EXCLUDED_CLASSES = [
   "thoughts-container",
   "response-container-footer",
   "code-block-decoration",
-  "copy-button"
+  "copy-button",
+  "table-footer",
+  "cdk-visually-hidden"
 ];
 
 interface RenderContext {
   listDepth: number;
   inPre: boolean;
   includeThoughts: boolean;
+}
+
+function isHiddenByInlineStyle(el: Element): boolean {
+  const style = (el as HTMLElement).style;
+  if (!style) {
+    return false;
+  }
+  return style.display === "none" || style.visibility === "hidden";
 }
 
 function isExcludedElement(el: Element, includeThoughts: boolean): boolean {
@@ -37,6 +47,9 @@ function isExcludedElement(el: Element, includeThoughts: boolean): boolean {
     return true;
   }
   if (el.getAttribute("aria-hidden") === "true") {
+    return true;
+  }
+  if (!includeThoughts && isHiddenByInlineStyle(el)) {
     return true;
   }
   for (const cls of EXCLUDED_CLASSES) {
@@ -147,7 +160,15 @@ function extractCodeLanguage(blockEl: Element, codeEl: Element | null): string {
 }
 
 function renderCodeBlock(blockEl: Element): string {
+  const innerBlock = blockEl.querySelector(".code-block");
   const preEl = blockEl.tagName.toUpperCase() === "PRE" ? blockEl : blockEl.querySelector("pre");
+  if (
+    isHiddenByInlineStyle(blockEl) ||
+    (innerBlock !== null && isHiddenByInlineStyle(innerBlock)) ||
+    (preEl !== null && isHiddenByInlineStyle(preEl))
+  ) {
+    return "";
+  }
   const codeEl = (preEl ? preEl.querySelector("code") : null) ?? blockEl.querySelector("code");
   const target = codeEl ?? preEl ?? blockEl;
   const codeText = extractRawCodeText(target);

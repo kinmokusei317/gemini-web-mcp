@@ -9,6 +9,8 @@ export type BridgeErrorCode =
   | "CHALLENGE_DETECTED"
   | "SELECTOR_NOT_FOUND"
   | "MODEL_NOT_FOUND"
+  | "SUBMIT_FAILED"
+  | "GEMINI_ERROR"
   | "TIMEOUT"
   | "CANCELLED"
   | "TAB_ERROR"
@@ -44,6 +46,7 @@ export interface GeminiModelOption {
  */
 export interface ThinkingLevelOption {
   label: string;
+  description?: string;
   normalized?: string;
   selected: boolean;
   disabled: boolean;
@@ -149,6 +152,8 @@ export interface AskResult {
   selectedThinkingLevel?: string;
   thinkingLevelApplied?: boolean;
   modelNote?: string;
+  /** Mode label shown on the Gemini Web mode picker after the answer completed. */
+  activeMode?: string;
 }
 
 export interface NewChatPayload {
@@ -188,6 +193,8 @@ export interface StopPayload {
 
 export interface StopResult {
   stopped: boolean;
+  /** Number of queued or active hub commands that the stop request cancelled. */
+  cancelledCommands?: number;
   chatUrl: string;
   tabId: number;
 }

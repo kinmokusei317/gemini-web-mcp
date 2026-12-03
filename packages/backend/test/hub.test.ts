@@ -627,4 +627,83 @@ describe("HubServer", () => {
       await client.close();
     }
   });
+
+  it("reports cancelledCommands on stop, rejects conflicting chat flags, and enforces status logLimit", async () => {
+    const hub = await startTestHub();
+    let askCancelledByHub = false;
+
+    await connectMockExtension(hub, (msg, ws) => {
+      if (msg.action === "stop") {
+        ws.send(
+          JSON.stringify({
+            type: "command_result",
+            requestId: msg.requestId,
+            ok: true,
+            result: {
+              stopped: false,
+              chatUrl: "https://gemini.google.com/app",
+              tabId: 101
+            }
+          })
+        );
+        return;
+      }
+      if (msg.action === "ask") {
+        // Leave ask pending so stop() cancels it in the queue.
+        ws.once("message", (raw) => {
+          const parsed = JSON.parse(raw.toString("utf8")) as HubToExtensionMessage;
+          if (parsed.type === "cancel" && parsed.requestId === msg.requestId) {
+            askCancelledByHub = true;
+          }
+        });
+      }
+    });
+
+    await expect(
+      hub.ask({ prompt: "Invalid combo", newChat: true, chatUrl: "https://gemini.google.com/app/x" })
+    ).rejects.toMatchObject({ code: "INTERNAL_ERROR" });
+
+    const pendingAsk = hub.ask({ prompt: "Long task" }).catch((err: unknown) => err);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+
+    const stopRes = await hub.stop({});
+    expect(stopRes.stopped).toBe(true);
+    expect(stopRes.cancelledCommands).toBe(1);
+    const askErr = await pendingAsk;
+    expect(askErr).toMatchObject({ code: "CANCELLED" });
+    expect(askCancelledByHub).toBe(true);
+
+    // Generate enough hub activity to verify logLimit trimming.
+    for (let i = 0; i < 6; i += 1) {
+      await hub.status();
+    }
+
+    const transport = new StreamableHTTPClientTransport(new URL(`${hub.baseUrl}/mcp`), {
+      requestInit: {
+        headers: {
+          Authorization: `Bearer ${hub.token}`
+        }
+      }
+    });
+    const client = new Client({ name: "status-limit-client", version: "0.1.0" });
+    await client.connect(transport);
+    try {
+      const defaultStatus = await client.callTool({ name: "gemini_status", arguments: {} });
+      const defaultParsed = JSON.parse(
+        (defaultStatus.content as Array<{ type: string; text: string }>)[0]!.text
+      ) as { logs: unknown[] };
+      expect(defaultParsed.logs.length).toBeLessThanOrEqual(10);
+
+      const limitedStatus = await client.callTool({
+        name: "gemini_status",
+        arguments: { logLimit: 3 }
+      });
+      const limitedParsed = JSON.parse(
+        (limitedStatus.content as Array<{ type: string; text: string }>)[0]!.text
+      ) as { logs: unknown[] };
+      expect(limitedParsed.logs.length).toBe(3);
+    } finally {
+      await client.close();
+    }
+  });
 });

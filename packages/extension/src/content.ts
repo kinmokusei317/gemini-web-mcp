@@ -2,24 +2,20 @@ import { mergeSelectors } from "@agy-gemini-web/protocol";
 import {
   GeminiDomError,
   askGemini,
-  clickNewChat,
+  startNewChat,
   inspectDom,
   listModelsFromDom,
-  readChat,
+  readChatWhenReady,
   selectModelInDom,
   stopGeneration
 } from "./dom/gemini.js";
+import type { BridgeError } from "@agy-gemini-web/protocol";
 import type { ContentRequest, ContentResponse } from "./types.js";
 
-const globalWithFlag = window as Window & { __agyGeminiBridgeLoaded?: boolean };
+const globalWithFlag = window as Window & { __agyGeminiBridgeToken?: string };
 const activeControllers = new Map<string, AbortController>();
 
-function toBridgeError(err: unknown): {
-  code: "EXTENSION_DISCONNECTED" | "AUTH_REQUIRED" | "CHALLENGE_DETECTED" | "SELECTOR_NOT_FOUND" | "MODEL_NOT_FOUND" | "TIMEOUT" | "CANCELLED" | "TAB_ERROR" | "INTERNAL_ERROR";
-  message: string;
-  partialText?: string;
-  details?: Record<string, unknown>;
-} {
+function toBridgeError(err: unknown): BridgeError {
   if (err instanceof GeminiDomError) {
     return err.toBridgeError();
   }
@@ -28,6 +24,13 @@ function toBridgeError(err: unknown): {
     code: "INTERNAL_ERROR",
     message
   };
+}
+
+function abortAllActiveRequests(): void {
+  for (const controller of activeControllers.values()) {
+    controller.abort();
+  }
+  activeControllers.clear();
 }
 
 async function handleContentRequest(message: ContentRequest): Promise<ContentResponse> {
@@ -49,6 +52,7 @@ async function handleContentRequest(message: ContentRequest): Promise<ContentRes
 
       case "ASK": {
         const selectors = mergeSelectors(message.selectorOverrides);
+        abortAllActiveRequests();
         const controller = new AbortController();
         activeControllers.set(message.requestId, controller);
         try {
@@ -83,13 +87,13 @@ async function handleContentRequest(message: ContentRequest): Promise<ContentRes
 
       case "NEW_CHAT_CLICK": {
         const selectors = mergeSelectors(message.selectorOverrides);
-        const clicked = clickNewChat(document, window, selectors);
-        return { ok: true, data: { clicked, chatUrl: window.location.href } };
+        const result = await startNewChat(document, window, selectors);
+        return { ok: true, data: { ...result, chatUrl: window.location.href } };
       }
 
       case "READ_CHAT": {
         const selectors = mergeSelectors(message.selectorOverrides);
-        const messages = readChat(document, window, selectors, {
+        const messages = await readChatWhenReady(document, window, selectors, {
           lastN: message.lastN,
           includeThoughts: message.includeThoughts
         });
@@ -104,6 +108,7 @@ async function handleContentRequest(message: ContentRequest): Promise<ContentRes
 
       case "STOP": {
         const selectors = mergeSelectors(message.selectorOverrides);
+        abortAllActiveRequests();
         const res = stopGeneration(document, window, selectors);
         return {
           ok: true,
@@ -143,31 +148,36 @@ async function handleContentRequest(message: ContentRequest): Promise<ContentRes
   }
 }
 
-if (!globalWithFlag.__agyGeminiBridgeLoaded) {
-  globalWithFlag.__agyGeminiBridgeLoaded = true;
+// Each injection gets a unique token. After an extension reload, Chrome keeps the
+// old content script alive with an invalid runtime. The background page then injects
+// this file again. Only the newest copy answers messages.
+const instanceToken = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+globalWithFlag.__agyGeminiBridgeToken = instanceToken;
 
-  chrome.runtime.onMessage.addListener((rawMessage: unknown, _sender, sendResponse) => {
-    const msg = rawMessage as ContentRequest | undefined;
-    if (!msg || typeof msg.type !== "string") {
-      return false;
-    }
+chrome.runtime.onMessage.addListener((rawMessage: unknown, _sender, sendResponse) => {
+  if (globalWithFlag.__agyGeminiBridgeToken !== instanceToken) {
+    return false;
+  }
+  const msg = rawMessage as ContentRequest | undefined;
+  if (!msg || typeof msg.type !== "string") {
+    return false;
+  }
 
-    const handledTypes = new Set([
-      "PING",
-      "ASK",
-      "NEW_CHAT_CLICK",
-      "READ_CHAT",
-      "STOP",
-      "LIST_MODELS",
-      "SELECT_MODEL",
-      "INSPECT_DOM",
-      "CANCEL"
-    ]);
-    if (!handledTypes.has(msg.type)) {
-      return false;
-    }
+  const handledTypes = new Set([
+    "PING",
+    "ASK",
+    "NEW_CHAT_CLICK",
+    "READ_CHAT",
+    "STOP",
+    "LIST_MODELS",
+    "SELECT_MODEL",
+    "INSPECT_DOM",
+    "CANCEL"
+  ]);
+  if (!handledTypes.has(msg.type)) {
+    return false;
+  }
 
-    void handleContentRequest(msg).then(sendResponse);
-    return true;
-  });
-}
+  void handleContentRequest(msg).then(sendResponse);
+  return true;
+});

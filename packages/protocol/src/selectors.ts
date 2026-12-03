@@ -16,6 +16,7 @@ export interface SelectorConfig {
   modelMenuPanel: string[];
   modelOption: string[];
   thinkingLevelButton: string[];
+  thinkingLevelSection: string[];
   thinkingLevelOption: string[];
   deepThinkToggle: string[];
 }
@@ -32,16 +33,23 @@ export const DEFAULT_SELECTORS: SelectorConfig = {
     'textarea'
   ],
   sendButton: [
+    '[data-test-id="send-button-container"] gem-icon-button.send-button:not(.stop) button',
+    'gem-icon-button.send-button.submit button',
+    'gem-icon-button.send-button:not(.stop) button',
     'button.send-button:not(.stop)',
     'button[data-test-id="send-button"]',
-    'button[aria-label*="Send" i]',
-    'button[aria-label*="보내기"]',
+    'button[aria-label="Send message" i]',
+    'button[aria-label="메시지 보내기"]',
+    'button[aria-label*="Send" i]:not([aria-label*="feedback" i])',
+    'button[aria-label*="보내기"]:not([aria-label*="내보내기"]):not([aria-label*="공유"])',
     'button[aria-label*="전송"]',
     'button[aria-label*="제출"]',
     'button:has(mat-icon[fonticon="send"])',
-    'button:has(mat-icon[data-mat-icon-name="send"])'
+    'button:has(mat-icon[data-mat-icon-name="send"])',
+    'button:has(mat-icon[fonticon="arrow_upward"])'
   ],
   stopButton: [
+    'gem-icon-button.send-button.stop button',
     'button.send-button.stop',
     'button[data-test-id="stop-button"]',
     'button[aria-label*="Stop" i]',
@@ -72,6 +80,7 @@ export const DEFAULT_SELECTORS: SelectorConfig = {
     'thought-process'
   ],
   responseFooter: [
+    '.response-footer.complete',
     'message-actions',
     '.response-container-footer',
     'copy-button',
@@ -81,15 +90,20 @@ export const DEFAULT_SELECTORS: SelectorConfig = {
   ],
   busyIndicator: [
     '[aria-busy="true"]',
+    'thinking-dots-animation',
     'mat-progress-bar',
     '.avatar_spinner_animation',
     'bard-avatar.thinking'
   ],
   newChatButton: [
-    'a[href="/app"]',
+    '[data-test-id="new-chat-button"] button',
+    'button[data-test-id="new-chat-button"]',
+    'button[aria-label="새 채팅"]',
+    'button[aria-label="New chat" i]',
     'button[aria-label*="New chat" i]',
     'button[aria-label*="새 채팅"]',
-    '[data-test-id="new-chat-button"]'
+    'a[href="/app"]',
+    'a[href$="/app"]'
   ],
   modelPickerButton: [
     '[data-test-id="bard-mode-menu-button"] button',
@@ -105,14 +119,16 @@ export const DEFAULT_SELECTORS: SelectorConfig = {
     'button[aria-label*="Mode" i]'
   ],
   modelMenuPanel: [
+    'gem-menu[data-test-id="gem-mode-menu"]',
+    'gem-menu[role="menu"]',
     '.mat-mdc-menu-panel',
     '.cdk-overlay-pane [role="menu"]',
     '[role="menu"]',
     '[role="listbox"]'
   ],
   modelOption: [
-    'button.bard-mode-list-button',
     '[data-test-id^="bard-mode-option"]',
+    'button.bard-mode-list-button',
     '.mat-mdc-menu-panel [role="menuitemradio"]',
     '.mat-mdc-menu-panel [role="menuitem"]',
     '[role="menu"] [role="menuitemradio"]',
@@ -129,6 +145,11 @@ export const DEFAULT_SELECTORS: SelectorConfig = {
     'button[aria-label*="추론"]',
     'button.thinking-level-button',
     'button.effort-picker-button'
+  ],
+  thinkingLevelSection: [
+    'gem-menu-item[value="thinking_level"]',
+    '[role="menuitem"][value="thinking_level"]',
+    '[data-test-id*="thinking-level-section"]'
   ],
   thinkingLevelOption: [
     '[data-test-id*="thinking-level"]',
@@ -166,6 +187,7 @@ export function mergeSelectors(overrides?: Partial<SelectorConfig>): SelectorCon
     modelMenuPanel: [...DEFAULT_SELECTORS.modelMenuPanel],
     modelOption: [...DEFAULT_SELECTORS.modelOption],
     thinkingLevelButton: [...DEFAULT_SELECTORS.thinkingLevelButton],
+    thinkingLevelSection: [...DEFAULT_SELECTORS.thinkingLevelSection],
     thinkingLevelOption: [...DEFAULT_SELECTORS.thinkingLevelOption],
     deepThinkToggle: [...DEFAULT_SELECTORS.deepThinkToggle]
   };

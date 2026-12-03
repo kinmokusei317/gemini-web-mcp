@@ -21,6 +21,7 @@ import type {
   ContentResponse,
   InspectDomContentData,
   ListModelsContentData,
+  NewChatClickContentData,
   PopupRequest,
   PopupResponse,
   PopupState,
@@ -48,9 +49,11 @@ let statusMessage = "Not connected.";
 let reconnectAttempt = 0;
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let keepaliveInterval: ReturnType<typeof setInterval> | null = null;
+let replacedByPeer = false;
 let cachedTabs: GeminiTabInfo[] = [];
 const activityLogs: string[] = [];
 const activeCommands = new Map<string, { tabId: number }>();
+const cancelledRequests = new Set<string>();
 
 function addLog(line: string): void {
   const stamped = `${new Date().toLocaleTimeString("en-GB", { hour12: false })} ${line}`;
@@ -136,7 +139,30 @@ async function listGeminiTabs(): Promise<GeminiTabInfo[]> {
   return mapped;
 }
 
-async function waitForTabReady(tabId: number, timeoutMs = 25_000): Promise<chrome.tabs.Tab> {
+async function waitForTabReady(
+  tabId: number,
+  options?: { expectUrl?: string; timeoutMs?: number }
+): Promise<chrome.tabs.Tab> {
+  const timeoutMs = options?.timeoutMs ?? 25_000;
+  const expectUrl = options?.expectUrl;
+  const startedAt = Date.now();
+
+  // After chrome.tabs.update(), the tab can still report the old URL with status "complete".
+  // Accept the tab only when it shows the expected page, or after a short grace period
+  // for pages that redirect to another path.
+  const isReady = (tab: chrome.tabs.Tab): boolean => {
+    if (tab.status !== "complete" || !tab.url?.startsWith("https://gemini.google.com")) {
+      return false;
+    }
+    if (!expectUrl) {
+      return true;
+    }
+    if (tab.pendingUrl) {
+      return false;
+    }
+    return sameGeminiPage(tab.url, expectUrl) || Date.now() - startedAt > 4_000;
+  };
+
   const existing = await chrome.tabs.get(tabId);
   if (existing.url?.startsWith("https://accounts.google.com")) {
     throw {
@@ -144,7 +170,7 @@ async function waitForTabReady(tabId: number, timeoutMs = 25_000): Promise<chrom
       message: "Google sign-in page opened. Sign in to Gemini in your browser."
     } satisfies BridgeError;
   }
-  if (existing.status === "complete" && existing.url?.startsWith("https://gemini.google.com")) {
+  if (isReady(existing)) {
     return existing;
   }
 
@@ -155,6 +181,7 @@ async function waitForTabReady(tabId: number, timeoutMs = 25_000): Promise<chrom
       chrome.tabs.onUpdated.removeListener(onUpdated);
       chrome.tabs.onRemoved.removeListener(onRemoved);
       clearTimeout(timer);
+      clearInterval(poll);
     };
 
     const fail = (err: BridgeError): void => {
@@ -175,14 +202,7 @@ async function waitForTabReady(tabId: number, timeoutMs = 25_000): Promise<chrom
       resolve(tab);
     };
 
-    const onUpdated = (
-      updatedTabId: number,
-      _changeInfo: chrome.tabs.OnUpdatedInfo,
-      tab: chrome.tabs.Tab
-    ): void => {
-      if (updatedTabId !== tabId) {
-        return;
-      }
+    const check = (tab: chrome.tabs.Tab): void => {
       if (tab.url?.startsWith("https://accounts.google.com")) {
         fail({
           code: "AUTH_REQUIRED",
@@ -190,8 +210,18 @@ async function waitForTabReady(tabId: number, timeoutMs = 25_000): Promise<chrom
         });
         return;
       }
-      if (tab.status === "complete") {
+      if (isReady(tab)) {
         done(tab);
+      }
+    };
+
+    const onUpdated = (
+      updatedTabId: number,
+      _changeInfo: chrome.tabs.OnUpdatedInfo,
+      tab: chrome.tabs.Tab
+    ): void => {
+      if (updatedTabId === tabId) {
+        check(tab);
       }
     };
 
@@ -206,6 +236,14 @@ async function waitForTabReady(tabId: number, timeoutMs = 25_000): Promise<chrom
 
     chrome.tabs.onUpdated.addListener(onUpdated);
     chrome.tabs.onRemoved.addListener(onRemoved);
+
+    // Poll as well: onUpdated does not fire again when the tab is already complete.
+    const poll = setInterval(() => {
+      void chrome.tabs
+        .get(tabId)
+        .then(check)
+        .catch(() => {});
+    }, 500);
 
     const timer = setTimeout(() => {
       fail({
@@ -274,16 +312,101 @@ async function sendTabCommand<T>(tabId: number, request: ContentRequest): Promis
   return response.data;
 }
 
-function isGeminiBaseAppUrl(url: string | undefined): boolean {
+function parseUrl(url: string | undefined): URL | null {
   if (!url) {
-    return false;
+    return null;
   }
   try {
-    const parsed = new URL(url);
-    return parsed.hostname === "gemini.google.com" && (parsed.pathname === "/app" || parsed.pathname === "/");
+    return new URL(url);
   } catch {
+    return null;
+  }
+}
+
+/**
+ * Return the Google account path prefix of a Gemini URL, for example "/u/1".
+ * Return an empty string for the default account.
+ */
+export function accountPrefix(url: string | undefined): string {
+  const parsed = parseUrl(url);
+  const match = parsed ? /^\/u\/(\d+)(?=\/|$)/.exec(parsed.pathname) : null;
+  return match ? `/u/${match[1]}` : "";
+}
+
+/**
+ * Return the empty-chat URL for the same Google account as the reference URL.
+ */
+export function geminiAppUrlFor(referenceUrl: string | undefined): string {
+  return `https://gemini.google.com${accountPrefix(referenceUrl)}/app`;
+}
+
+/**
+ * Return the conversation ID from a Gemini chat URL such as /u/1/app/3852ab10cebdd0c5.
+ */
+export function chatIdFromUrl(url: string | undefined): string | null {
+  const parsed = parseUrl(url);
+  if (!parsed || parsed.hostname !== "gemini.google.com") {
+    return null;
+  }
+  const match = /\/app\/([^/?#]+)/.exec(parsed.pathname);
+  return match?.[1] ?? null;
+}
+
+/**
+ * Compare two Gemini URLs by account and path. Ignore the query string and the hash.
+ */
+export function sameGeminiPage(a: string | undefined, b: string | undefined): boolean {
+  const pa = parseUrl(a);
+  const pb = parseUrl(b);
+  if (!pa || !pb) {
     return false;
   }
+  const strip = (pathname: string): string => pathname.replace(/\/+$/, "");
+  return pa.hostname === pb.hostname && strip(pa.pathname) === strip(pb.pathname);
+}
+
+function isGeminiBaseAppUrl(url: string | undefined): boolean {
+  const parsed = parseUrl(url);
+  if (!parsed) {
+    return false;
+  }
+  return parsed.hostname === "gemini.google.com" && /^(\/u\/\d+)?\/(app\/?)?$/.test(parsed.pathname);
+}
+
+async function navigateTab(
+  tabId: number,
+  url: string,
+  isCancelled?: () => boolean
+): Promise<chrome.tabs.Tab> {
+  if (isCancelled?.()) {
+    throw {
+      code: "CANCELLED",
+      message: "Request cancelled before navigation."
+    } satisfies BridgeError;
+  }
+
+  try {
+    await chrome.tabs.update(tabId, { url });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (!/navigation rejected|cannot be edited right now/i.test(msg)) {
+      throw err;
+    }
+    await sleep(300);
+    if (isCancelled?.()) {
+      throw {
+        code: "CANCELLED",
+        message: "Request cancelled before navigation."
+      } satisfies BridgeError;
+    }
+    const latest = await chrome.tabs.get(tabId);
+    if (sameGeminiPage(latest.pendingUrl ?? latest.url, url)) {
+      return waitForTabReady(tabId, { expectUrl: url });
+    }
+    await chrome.tabs.update(tabId, { url });
+  }
+
+  return waitForTabReady(tabId, { expectUrl: url });
 }
 
 async function resolveTargetTab(options: {
@@ -293,11 +416,18 @@ async function resolveTargetTab(options: {
   openNewTab?: boolean;
   focusTab?: boolean;
   selectorOverrides?: Partial<SelectorConfig>;
+  isCancelled?: () => boolean;
 }): Promise<chrome.tabs.Tab & { id: number }> {
   let tab: chrome.tabs.Tab;
   let created = false;
 
-  const targetUrl = options.chatUrl ?? GEMINI_APP_URL;
+  const allGeminiTabs = await chrome.tabs.query({ url: GEMINI_MATCH_PATTERN });
+  const activeMatch =
+    allGeminiTabs.find((t) => t.active && t.highlighted) ??
+    allGeminiTabs.find((t) => t.active) ??
+    allGeminiTabs[0];
+  // Keep the Google account of the open Gemini tab. A plain /app URL opens the default account.
+  const targetUrl = options.chatUrl ?? geminiAppUrlFor(activeMatch?.url);
 
   if (options.tabId !== undefined) {
     try {
@@ -315,12 +445,14 @@ async function resolveTargetTab(options: {
     });
     created = true;
   } else {
-    const allGeminiTabs = await chrome.tabs.query({ url: GEMINI_MATCH_PATTERN });
-    const exactMatch = options.chatUrl
-      ? allGeminiTabs.find((t) => t.url === options.chatUrl)
-      : undefined;
-    const activeMatch = allGeminiTabs.find((t) => t.active);
-    const chosen = exactMatch ?? activeMatch ?? allGeminiTabs[0];
+    let exactMatch: chrome.tabs.Tab | undefined;
+    if (options.chatUrl) {
+      const wantedId = chatIdFromUrl(options.chatUrl);
+      exactMatch =
+        allGeminiTabs.find((t) => sameGeminiPage(t.url, options.chatUrl)) ??
+        (wantedId ? allGeminiTabs.find((t) => chatIdFromUrl(t.url) === wantedId) : undefined);
+    }
+    const chosen = exactMatch ?? activeMatch;
 
     if (chosen) {
       tab = chosen;
@@ -352,22 +484,48 @@ async function resolveTargetTab(options: {
   if (tab.discarded) {
     await chrome.tabs.reload(tabId);
     tab = await waitForTabReady(tabId);
-  } else if (created) {
+  } else if (created || tab.status === "loading") {
     tab = await waitForTabReady(tabId);
   }
 
-  if (options.chatUrl && tab.url !== options.chatUrl) {
-    await chrome.tabs.update(tabId, { url: options.chatUrl });
-    tab = await waitForTabReady(tabId);
+  if (options.isCancelled?.()) {
+    throw {
+      code: "CANCELLED",
+      message: "Request cancelled before execution."
+    } satisfies BridgeError;
+  }
+
+  const sameChat =
+    options.chatUrl !== undefined &&
+    (sameGeminiPage(tab.url, options.chatUrl) ||
+      (chatIdFromUrl(options.chatUrl) !== null && chatIdFromUrl(tab.url) === chatIdFromUrl(options.chatUrl)));
+
+  if (options.chatUrl && !sameChat) {
+    tab = await navigateTab(tabId, options.chatUrl, options.isCancelled);
   } else if (options.newChat && !created) {
-    if (!isGeminiBaseAppUrl(tab.url)) {
-      await chrome.tabs.update(tabId, { url: GEMINI_APP_URL });
-      tab = await waitForTabReady(tabId);
+    let ready = false;
+    if (tab.url?.startsWith("https://gemini.google.com")) {
+      try {
+        const res = await sendTabCommand<NewChatClickContentData>(tabId, {
+          type: "NEW_CHAT_CLICK",
+          selectorOverrides: options.selectorOverrides
+        });
+        ready = res.ready;
+      } catch {
+        ready = false;
+      }
+    }
+    if (options.isCancelled?.()) {
+      throw {
+        code: "CANCELLED",
+        message: "Request cancelled before execution."
+      } satisfies BridgeError;
+    }
+    if (!ready) {
+      const appUrl = geminiAppUrlFor(tab.url);
+      tab = await navigateTab(tabId, appUrl, options.isCancelled);
     } else {
-      await sendTabCommand(tabId, {
-        type: "NEW_CHAT_CLICK",
-        selectorOverrides: options.selectorOverrides
-      }).catch(() => {});
+      tab = await chrome.tabs.get(tabId);
     }
   }
 
@@ -430,6 +588,20 @@ async function handleHubCommand(msg: CommandMessage): Promise<void> {
 
       case "ask": {
         const payload = msg.payload as AskPayload;
+        if (payload.newChat && payload.chatUrl) {
+          throw {
+            code: "INTERNAL_ERROR",
+            message: "Do not pass both newChat=true and chatUrl."
+          } satisfies BridgeError;
+        }
+        const commandStartedAt = Date.now();
+        if (cancelledRequests.has(msg.requestId)) {
+          cancelledRequests.delete(msg.requestId);
+          throw {
+            code: "CANCELLED",
+            message: "Request cancelled before execution."
+          } satisfies BridgeError;
+        }
         sendToHub({
           type: "command_progress",
           requestId: msg.requestId,
@@ -442,17 +614,29 @@ async function handleHubCommand(msg: CommandMessage): Promise<void> {
           newChat: payload.newChat,
           openNewTab: payload.openNewTab,
           focusTab: payload.focusTab,
-          selectorOverrides
+          selectorOverrides,
+          isCancelled: () => cancelledRequests.has(msg.requestId)
         });
+        if (cancelledRequests.has(msg.requestId)) {
+          cancelledRequests.delete(msg.requestId);
+          throw {
+            code: "CANCELLED",
+            message: "Request cancelled before execution."
+          } satisfies BridgeError;
+        }
         activeCommands.set(msg.requestId, { tabId: tab.id });
         try {
+          const elapsedMs = Date.now() - commandStartedAt;
+          // Finish slightly before the hub deadline so the content script can return
+          // its own error code and the partial answer.
+          const remainingTimeoutMs = Math.max(5_000, (msg.timeoutMs ?? 180_000) - elapsedMs - 2_000);
           const data = await sendTabCommand<AskContentData>(tab.id, {
             type: "ASK",
             requestId: msg.requestId,
             prompt: payload.prompt,
             model: payload.model,
             thinkingLevel: payload.thinkingLevel,
-            timeoutMs: msg.timeoutMs ?? 180_000,
+            timeoutMs: remainingTimeoutMs,
             includeThoughts: payload.includeThoughts,
             selectorOverrides
           });
@@ -468,6 +652,7 @@ async function handleHubCommand(msg: CommandMessage): Promise<void> {
           });
         } finally {
           activeCommands.delete(msg.requestId);
+          cancelledRequests.delete(msg.requestId);
         }
         return;
       }
@@ -628,6 +813,10 @@ function scheduleReconnect(): void {
 }
 
 async function connectToHub(forceReconnect = false): Promise<void> {
+  if (forceReconnect) {
+    replacedByPeer = false;
+  }
+
   if (reconnectTimer !== null) {
     clearTimeout(reconnectTimer);
     reconnectTimer = null;
@@ -714,6 +903,7 @@ async function connectToHub(forceReconnect = false): Promise<void> {
         return;
 
       case "cancel": {
+        cancelledRequests.add(msg.requestId);
         const active = activeCommands.get(msg.requestId);
         if (active) {
           void chrome.tabs
@@ -738,6 +928,14 @@ async function connectToHub(forceReconnect = false): Promise<void> {
       connectionState = "disconnected";
       statusMessage = "Rejected by hub: invalid auth token.";
       addLog("Hub rejected connection with invalid token.");
+      return;
+    }
+    if (event.code === 4002) {
+      replacedByPeer = true;
+      connectionState = "disconnected";
+      statusMessage =
+        "Standby: another browser session owns the hub. Click Save & Reconnect to switch here.";
+      addLog("Hub switched to another browser session. Paused auto-reconnect.");
       return;
     }
     connectionState = "disconnected";
@@ -787,7 +985,7 @@ async function handlePopupRequest(req: PopupRequest): Promise<PopupResponse> {
         if (tabs[0]) {
           await chrome.tabs.update(tabs[0].tabId, { active: true });
         } else {
-          await chrome.tabs.create({ url: GEMINI_APP_URL, active: true });
+          await chrome.tabs.create({ url: geminiAppUrlFor(undefined), active: true });
         }
         return { ok: true, data: { opened: true } };
       }
@@ -862,7 +1060,9 @@ chrome.alarms.create(KEEPALIVE_ALARM, { periodInMinutes: 1 });
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === KEEPALIVE_ALARM) {
     if (!ws || ws.readyState !== WebSocket.OPEN) {
-      void connectToHub();
+      if (!replacedByPeer) {
+        void connectToHub();
+      }
     } else {
       sendToHub({ type: "pong", ts: Date.now() });
     }
@@ -870,10 +1070,12 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 });
 
 chrome.runtime.onInstalled.addListener(() => {
+  replacedByPeer = false;
   void connectToHub();
 });
 
 chrome.runtime.onStartup.addListener(() => {
+  replacedByPeer = false;
   void connectToHub();
 });
 
