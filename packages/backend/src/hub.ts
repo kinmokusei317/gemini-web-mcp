@@ -16,11 +16,15 @@ import type {
   HubToExtensionMessage,
   InspectDomCommandResult,
   InspectDomPayload,
+  ListModelsPayload,
+  ListModelsResult,
   LogEntry,
   NewChatPayload,
   NewChatResult,
   ReadChatPayload,
   ReadChatResult,
+  SelectModelPayload,
+  SelectModelResult,
   StopPayload,
   StopResult
 } from "@agy-gemini-web/protocol";
@@ -69,12 +73,20 @@ interface PendingCommand {
   cleanupAbort?: () => void;
 }
 
-const MUTATING_ACTIONS = new Set<CommandAction>(["ask", "new_chat", "stop"]);
+const MUTATING_ACTIONS = new Set<CommandAction>([
+  "ask",
+  "new_chat",
+  "stop",
+  "list_models",
+  "select_model"
+]);
 
 function statusCodeForError(code: BridgeError["code"]): number {
   switch (code) {
     case "AUTH_REQUIRED":
       return 401;
+    case "MODEL_NOT_FOUND":
+      return 404;
     case "EXTENSION_DISCONNECTED":
     case "CHALLENGE_DETECTED":
       return 503;
@@ -672,7 +684,16 @@ export class HubServer implements GeminiExecutor {
         message: "Prompt text must not be empty."
       });
     }
-    const result = await this.executeCommand("ask", payload, payload.timeoutMs);
+    const effectivePayload: AskPayload = {
+      ...payload,
+      ...(payload.model === undefined && this.config.defaultModel
+        ? { model: this.config.defaultModel }
+        : {}),
+      ...(payload.thinkingLevel === undefined && this.config.defaultThinkingLevel
+        ? { thinkingLevel: this.config.defaultThinkingLevel }
+        : {})
+    };
+    const result = await this.executeCommand("ask", effectivePayload, payload.timeoutMs);
     void this.refreshTabsQuietly();
     return result;
   }
@@ -737,6 +758,22 @@ export class HubServer implements GeminiExecutor {
 
   inspectDom(payload: InspectDomPayload = {}): Promise<InspectDomCommandResult> {
     return this.executeCommand("inspect_dom", payload, 30_000);
+  }
+
+  listModels(payload: ListModelsPayload = {}): Promise<ListModelsResult> {
+    return this.executeCommand("list_models", payload, 30_000);
+  }
+
+  async selectModel(payload: SelectModelPayload): Promise<SelectModelResult> {
+    if (!payload.model?.trim() && !payload.thinkingLevel?.trim()) {
+      throw new HubCommandError({
+        code: "MODEL_NOT_FOUND",
+        message: "Provide a model or thinkingLevel to select."
+      });
+    }
+    const result = await this.executeCommand("select_model", payload, 30_000);
+    void this.refreshTabsQuietly();
+    return result;
   }
 
   private async refreshTabsQuietly(): Promise<void> {
@@ -843,6 +880,16 @@ export class HubServer implements GeminiExecutor {
         }
         case "/api/inspect-dom": {
           const data = await this.inspectDom(payload as InspectDomPayload);
+          sendJson(res, 200, { ok: true, data });
+          return;
+        }
+        case "/api/models": {
+          const data = await this.listModels(payload as ListModelsPayload);
+          sendJson(res, 200, { ok: true, data });
+          return;
+        }
+        case "/api/select-model": {
+          const data = await this.selectModel(payload as SelectModelPayload);
           sendJson(res, 200, { ok: true, data });
           return;
         }

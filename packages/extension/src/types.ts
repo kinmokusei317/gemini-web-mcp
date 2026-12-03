@@ -2,9 +2,11 @@ import type {
   BridgeError,
   ChatMessage,
   DomInspectionResult,
+  GeminiModelOption,
   GeminiTabInfo,
   ProgressStage,
-  SelectorConfig
+  SelectorConfig,
+  ThinkingLevelOption
 } from "@agy-gemini-web/protocol";
 
 export type ConnectionState = "connected" | "connecting" | "disconnected" | "missing_token";
@@ -25,8 +27,20 @@ export type ContentRequest =
       type: "ASK";
       requestId: string;
       prompt: string;
+      model?: string;
+      thinkingLevel?: string;
       timeoutMs: number;
       includeThoughts?: boolean;
+      selectorOverrides?: Partial<SelectorConfig>;
+    }
+  | {
+      type: "LIST_MODELS";
+      selectorOverrides?: Partial<SelectorConfig>;
+    }
+  | {
+      type: "SELECT_MODEL";
+      model?: string;
+      thinkingLevel?: string;
       selectorOverrides?: Partial<SelectorConfig>;
     }
   | {
@@ -68,6 +82,29 @@ export interface AskContentData {
   thoughts?: string;
   chatUrl: string;
   durationMs: number;
+  selectedModel?: string;
+  selectedThinkingLevel?: string;
+  thinkingLevelApplied?: boolean;
+  modelNote?: string;
+}
+
+export interface ListModelsContentData {
+  chatUrl: string;
+  currentModel: string | null;
+  currentThinkingLevel: string | null;
+  models: GeminiModelOption[];
+  thinkingLevels: ThinkingLevelOption[];
+  hasSeparateThinkingControl: boolean;
+}
+
+export interface SelectModelContentData {
+  chatUrl: string;
+  selectedModel: string | null;
+  selectedThinkingLevel: string | null;
+  thinkingLevelApplied: boolean;
+  availableModels: GeminiModelOption[];
+  availableThinkingLevels: ThinkingLevelOption[];
+  note?: string;
 }
 
 export interface ReadChatContentData {

@@ -5,9 +5,18 @@ import type {
   DomInspectionResult,
   ProgressStage,
   SelectorConfig,
-  SelectorDiagnostic
+  SelectorDiagnostic,
+  ToolbarButtonInfo
 } from "@agy-gemini-web/protocol";
 import { domToMarkdown } from "./markdown.js";
+import {
+  findModelPickerButton,
+  getCleanElementText,
+  listGeminiModels,
+  selectModelAndThinking,
+  type ListModelsDomResult,
+  type SelectModelDomResult
+} from "./model.js";
 import { findAll, findFirst, isVisible, querySelectorAllDeep } from "./query.js";
 
 /**
@@ -403,10 +412,13 @@ async function waitForCondition<T>(
 
 export interface AskDomOptions {
   prompt: string;
+  model?: string;
+  thinkingLevel?: string;
   includeThoughts?: boolean;
   timeoutMs?: number;
   inputWaitTimeoutMs?: number;
   sendWaitTimeoutMs?: number;
+  menuWaitTimeoutMs?: number;
   quietWithFooterMs?: number;
   quietWithoutFooterMs?: number;
   progressIntervalMs?: number;
@@ -423,6 +435,53 @@ export interface AskDomResult {
   thoughts?: string;
   chatUrl: string;
   durationMs: number;
+  selectedModel?: string;
+  selectedThinkingLevel?: string;
+  thinkingLevelApplied?: boolean;
+  modelNote?: string;
+}
+
+function createModelDomError(
+  code: "AUTH_REQUIRED" | "CHALLENGE_DETECTED" | "SELECTOR_NOT_FOUND" | "MODEL_NOT_FOUND" | "CANCELLED",
+  message: string,
+  details?: Record<string, unknown>
+): GeminiDomError {
+  return new GeminiDomError(code, message, details ? { details } : undefined);
+}
+
+/**
+ * List available models and thinking levels on the active Gemini page.
+ */
+export async function listModelsFromDom(
+  doc: Document,
+  win: Window,
+  selectors: SelectorConfig,
+  options?: { menuWaitTimeoutMs?: number; signal?: AbortSignal }
+): Promise<ListModelsDomResult> {
+  return listGeminiModels(doc, win, selectors, {
+    menuWaitTimeoutMs: options?.menuWaitTimeoutMs,
+    signal: options?.signal,
+    checkPageIssue: () => detectPageIssue(doc, win, selectors),
+    createError: createModelDomError
+  });
+}
+
+/**
+ * Select a model and thinking level on the active Gemini page.
+ */
+export async function selectModelInDom(
+  doc: Document,
+  win: Window,
+  selectors: SelectorConfig,
+  request: { model?: string; thinkingLevel?: string },
+  options?: { menuWaitTimeoutMs?: number; signal?: AbortSignal }
+): Promise<SelectModelDomResult> {
+  return selectModelAndThinking(doc, win, selectors, request, {
+    menuWaitTimeoutMs: options?.menuWaitTimeoutMs,
+    signal: options?.signal,
+    checkPageIssue: () => detectPageIssue(doc, win, selectors),
+    createError: createModelDomError
+  });
 }
 
 /**
@@ -471,6 +530,35 @@ export async function askGemini(
     );
   }
 
+  let selectedModel: string | undefined;
+  let selectedThinkingLevel: string | undefined;
+  let thinkingLevelApplied: boolean | undefined;
+  let modelNote: string | undefined;
+
+  if (options.model?.trim() || options.thinkingLevel?.trim()) {
+    onProgress?.({ stage: "navigating" });
+    const selection = await selectModelInDom(
+      doc,
+      win,
+      selectors,
+      {
+        model: options.model,
+        thinkingLevel: options.thinkingLevel
+      },
+      {
+        menuWaitTimeoutMs: options.menuWaitTimeoutMs,
+        signal: options.signal
+      }
+    );
+    selectedModel = selection.selectedModel ?? undefined;
+    selectedThinkingLevel = selection.selectedThinkingLevel ?? undefined;
+    thinkingLevelApplied = selection.thinkingLevelApplied;
+    modelNote = selection.note;
+  }
+
+  const activeInputEl =
+    findFirst(doc, selectors.promptInput, { visibleOnly: true, win }).element ?? inputEl;
+
   const initialResponses = findAll(doc, selectors.modelResponse, {
     visibleOnly: false,
     win
@@ -482,7 +570,7 @@ export async function askGemini(
     : "";
 
   onProgress?.({ stage: "injecting" });
-  setPromptText(inputEl, options.prompt, win);
+  setPromptText(activeInputEl, options.prompt, win);
 
   const sendBtn = await waitForCondition(
     doc,
@@ -499,7 +587,7 @@ export async function askGemini(
   if (sendBtn) {
     (sendBtn as HTMLElement).click();
   } else {
-    triggerEnterSubmit(inputEl, win);
+    triggerEnterSubmit(activeInputEl, win);
   }
 
   onProgress?.({ stage: "submitted" });
@@ -640,7 +728,11 @@ export async function askGemini(
             answer: lastText,
             ...(options.includeThoughts && lastThoughts ? { thoughts: lastThoughts } : {}),
             chatUrl: win.location?.href ?? doc.URL ?? "https://gemini.google.com/app",
-            durationMs: now - startedAt
+            durationMs: now - startedAt,
+            ...(selectedModel !== undefined ? { selectedModel } : {}),
+            ...(selectedThinkingLevel !== undefined ? { selectedThinkingLevel } : {}),
+            ...(thinkingLevelApplied !== undefined ? { thinkingLevelApplied } : {}),
+            ...(modelNote !== undefined ? { modelNote } : {})
           });
         }
       } else if (started && generating) {
@@ -803,12 +895,42 @@ export function inspectDom(
     };
   }
 
+  const pickerBtn = findModelPickerButton(doc, win, selectors);
+  const currentModel = pickerBtn ? getCleanElementText(pickerBtn).replace(/\n+/g, " ").trim() || null : null;
+
+  const toolbarScope = querySelectorAllDeep(
+    doc,
+    "input-area-v2 button, bard-mode-switcher button, header button, nav button"
+  );
+  const buttonCandidates =
+    toolbarScope.length > 0 ? toolbarScope : querySelectorAllDeep(doc, "button");
+  const toolbarButtons: ToolbarButtonInfo[] = [];
+  for (const btn of buttonCandidates) {
+    if (!isVisible(btn, win)) {
+      continue;
+    }
+    if (btn.closest("model-response, user-query")) {
+      continue;
+    }
+    toolbarButtons.push({
+      text: getCleanElementText(btn).replace(/\n+/g, " ").trim(),
+      ariaLabel: btn.getAttribute("aria-label"),
+      testId: btn.getAttribute("data-test-id"),
+      className: btn.className || ""
+    });
+    if (toolbarButtons.length >= 20) {
+      break;
+    }
+  }
+
   return {
     url: win.location?.href ?? doc.URL ?? "",
     title: doc.title ?? "",
     authRequired: issue?.code === "AUTH_REQUIRED",
     challengeDetected: issue?.code === "CHALLENGE_DETECTED",
     ...(issue ? { issueDetails: issue.message } : {}),
+    currentModel,
+    toolbarButtons,
     selectors: selectorReport
   };
 }

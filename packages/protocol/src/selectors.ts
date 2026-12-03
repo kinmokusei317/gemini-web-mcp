@@ -12,6 +12,12 @@ export interface SelectorConfig {
   responseFooter: string[];
   busyIndicator: string[];
   newChatButton: string[];
+  modelPickerButton: string[];
+  modelMenuPanel: string[];
+  modelOption: string[];
+  thinkingLevelButton: string[];
+  thinkingLevelOption: string[];
+  deepThinkToggle: string[];
 }
 
 /**
@@ -84,6 +90,60 @@ export const DEFAULT_SELECTORS: SelectorConfig = {
     'button[aria-label*="New chat" i]',
     'button[aria-label*="새 채팅"]',
     '[data-test-id="new-chat-button"]'
+  ],
+  modelPickerButton: [
+    '[data-test-id="bard-mode-menu-button"] button',
+    'button[data-test-id="bard-mode-menu-button"]',
+    'bard-mode-switcher button.input-area-switch',
+    'button.input-area-switch',
+    'bard-mode-switcher button[aria-haspopup="menu"]',
+    'bard-mode-switcher button',
+    'button.gds-mode-switch-button',
+    'button[aria-label*="모델"]',
+    'button[aria-label*="모드"]',
+    'button[aria-label*="Model" i]',
+    'button[aria-label*="Mode" i]'
+  ],
+  modelMenuPanel: [
+    '.mat-mdc-menu-panel',
+    '.cdk-overlay-pane [role="menu"]',
+    '[role="menu"]',
+    '[role="listbox"]'
+  ],
+  modelOption: [
+    'button.bard-mode-list-button',
+    '[data-test-id^="bard-mode-option"]',
+    '.mat-mdc-menu-panel [role="menuitemradio"]',
+    '.mat-mdc-menu-panel [role="menuitem"]',
+    '[role="menu"] [role="menuitemradio"]',
+    '[role="menu"] [role="menuitem"]',
+    '[role="listbox"] [role="option"]'
+  ],
+  thinkingLevelButton: [
+    'button[data-test-id*="thinking" i]',
+    'button[data-test-id*="effort" i]',
+    'button[aria-label*="Thinking" i]',
+    'button[aria-label*="Effort" i]',
+    'button[aria-label*="사고 수준"]',
+    'button[aria-label*="사고 깊이"]',
+    'button[aria-label*="추론"]',
+    'button.thinking-level-button',
+    'button.effort-picker-button'
+  ],
+  thinkingLevelOption: [
+    '[data-test-id*="thinking-level"]',
+    '[data-test-id*="effort-option"]',
+    '[role="radiogroup"] [role="radio"]',
+    'mat-button-toggle button',
+    '.mat-mdc-menu-panel [role="menuitemradio"]',
+    '.mat-mdc-menu-panel [role="menuitem"]',
+    '[role="listbox"] [role="option"]'
+  ],
+  deepThinkToggle: [
+    'button[data-test-id*="deep-think" i]',
+    'button[aria-label*="Deep Think" i]',
+    'button[aria-label*="딥 씽크"]',
+    'button[aria-label*="깊은 사고"]'
   ]
 };
 
@@ -101,7 +161,13 @@ export function mergeSelectors(overrides?: Partial<SelectorConfig>): SelectorCon
     thoughts: [...DEFAULT_SELECTORS.thoughts],
     responseFooter: [...DEFAULT_SELECTORS.responseFooter],
     busyIndicator: [...DEFAULT_SELECTORS.busyIndicator],
-    newChatButton: [...DEFAULT_SELECTORS.newChatButton]
+    newChatButton: [...DEFAULT_SELECTORS.newChatButton],
+    modelPickerButton: [...DEFAULT_SELECTORS.modelPickerButton],
+    modelMenuPanel: [...DEFAULT_SELECTORS.modelMenuPanel],
+    modelOption: [...DEFAULT_SELECTORS.modelOption],
+    thinkingLevelButton: [...DEFAULT_SELECTORS.thinkingLevelButton],
+    thinkingLevelOption: [...DEFAULT_SELECTORS.thinkingLevelOption],
+    deepThinkToggle: [...DEFAULT_SELECTORS.deepThinkToggle]
   };
 
   if (!overrides) {

@@ -8,10 +8,56 @@ export type BridgeErrorCode =
   | "AUTH_REQUIRED"
   | "CHALLENGE_DETECTED"
   | "SELECTOR_NOT_FOUND"
+  | "MODEL_NOT_FOUND"
   | "TIMEOUT"
   | "CANCELLED"
   | "TAB_ERROR"
   | "INTERNAL_ERROR";
+
+/**
+ * Supported thinking-level values passed from callers.
+ */
+export type ThinkingLevel =
+  | "off"
+  | "none"
+  | "minimal"
+  | "low"
+  | "medium"
+  | "high"
+  | "xhigh"
+  | "max"
+  | "auto"
+  | (string & {});
+
+/**
+ * Single Gemini Web model option inside the picker menu.
+ */
+export interface GeminiModelOption {
+  title: string;
+  description?: string;
+  selected: boolean;
+  disabled: boolean;
+}
+
+/**
+ * Single thinking-level option exposed by Gemini Web.
+ */
+export interface ThinkingLevelOption {
+  label: string;
+  normalized?: string;
+  selected: boolean;
+  disabled: boolean;
+}
+
+/**
+ * Summary of a visible toolbar button for DOM diagnostics.
+ */
+export interface ToolbarButtonInfo {
+  text: string;
+  ariaLabel: string | null;
+  testId: string | null;
+  className: string;
+}
 
 /**
  * Structured error returned by the extension or hub.
@@ -62,6 +108,8 @@ export interface DomInspectionResult {
   authRequired: boolean;
   challengeDetected: boolean;
   issueDetails?: string;
+  currentModel?: string | null;
+  toolbarButtons?: ToolbarButtonInfo[];
   selectors: Record<keyof SelectorConfig, SelectorDiagnostic>;
 }
 
@@ -74,7 +122,9 @@ export type CommandAction =
   | "read_chat"
   | "stop"
   | "list_tabs"
-  | "inspect_dom";
+  | "inspect_dom"
+  | "list_models"
+  | "select_model";
 
 export interface AskPayload {
   prompt: string;
@@ -85,6 +135,8 @@ export interface AskPayload {
   includeThoughts?: boolean;
   openNewTab?: boolean;
   focusTab?: boolean;
+  model?: string;
+  thinkingLevel?: string;
 }
 
 export interface AskResult {
@@ -93,17 +145,27 @@ export interface AskResult {
   chatUrl: string;
   tabId: number;
   durationMs: number;
+  selectedModel?: string;
+  selectedThinkingLevel?: string;
+  thinkingLevelApplied?: boolean;
+  modelNote?: string;
 }
 
 export interface NewChatPayload {
   tabId?: number;
   openNewTab?: boolean;
   focusTab?: boolean;
+  model?: string;
+  thinkingLevel?: string;
 }
 
 export interface NewChatResult {
   chatUrl: string;
   tabId: number;
+  selectedModel?: string;
+  selectedThinkingLevel?: string;
+  thinkingLevelApplied?: boolean;
+  modelNote?: string;
 }
 
 export interface ReadChatPayload {
@@ -147,6 +209,39 @@ export interface InspectDomCommandResult extends DomInspectionResult {
   tabId: number;
 }
 
+export interface ListModelsPayload {
+  tabId?: number;
+  chatUrl?: string;
+}
+
+export interface ListModelsResult {
+  tabId: number;
+  chatUrl: string;
+  currentModel: string | null;
+  currentThinkingLevel: string | null;
+  models: GeminiModelOption[];
+  thinkingLevels: ThinkingLevelOption[];
+  hasSeparateThinkingControl: boolean;
+}
+
+export interface SelectModelPayload {
+  model?: string;
+  thinkingLevel?: string;
+  tabId?: number;
+  chatUrl?: string;
+}
+
+export interface SelectModelResult {
+  tabId: number;
+  chatUrl: string;
+  selectedModel: string | null;
+  selectedThinkingLevel: string | null;
+  thinkingLevelApplied: boolean;
+  availableModels: GeminiModelOption[];
+  availableThinkingLevels: ThinkingLevelOption[];
+  note?: string;
+}
+
 export interface CommandPayloadMap {
   ask: AskPayload;
   new_chat: NewChatPayload;
@@ -154,6 +249,8 @@ export interface CommandPayloadMap {
   stop: StopPayload;
   list_tabs: ListTabsPayload;
   inspect_dom: InspectDomPayload;
+  list_models: ListModelsPayload;
+  select_model: SelectModelPayload;
 }
 
 export interface CommandResultMap {
@@ -163,6 +260,8 @@ export interface CommandResultMap {
   stop: StopResult;
   list_tabs: ListTabsResult;
   inspect_dom: InspectDomCommandResult;
+  list_models: ListModelsResult;
+  select_model: SelectModelResult;
 }
 
 export type ProgressStage =

@@ -27,9 +27,16 @@ async function startTestHub(overrides?: {
   defaultTimeoutMs?: number;
   idleTimeoutMs?: number;
   helloTimeoutMs?: number;
+  defaultModel?: string;
+  defaultThinkingLevel?: string;
 }): Promise<HubServer> {
   const dir = createTempDir();
-  const config = loadRuntimeConfig({ port: 0, configDir: dir });
+  const config = loadRuntimeConfig({
+    port: 0,
+    configDir: dir,
+    defaultModel: overrides?.defaultModel,
+    defaultThinkingLevel: overrides?.defaultThinkingLevel
+  });
   const hub = new HubServer({
     config,
     defaultTimeoutMs: overrides?.defaultTimeoutMs ?? 5_000,
@@ -451,10 +458,24 @@ describe("HubServer", () => {
     expect(dropJson.error.code).toBe("EXTENSION_DISCONNECTED");
   });
 
-  it("serves MCP tools over Streamable HTTP /mcp", async () => {
-    const hub = await startTestHub();
+  it("serves MCP tools over Streamable HTTP /mcp and handles model APIs", async () => {
+    const hub = await startTestHub({
+      defaultModel: "pro",
+      defaultThinkingLevel: "high"
+    });
+    const receivedAskPayloads: Array<{ model?: string; thinkingLevel?: string }> = [];
+
     await connectMockExtension(hub, (msg, ws) => {
       if (msg.action === "ask") {
+        const payload = msg.payload as {
+          prompt: string;
+          model?: string;
+          thinkingLevel?: string;
+        };
+        receivedAskPayloads.push({
+          model: payload.model,
+          thinkingLevel: payload.thinkingLevel
+        });
         ws.send(
           JSON.stringify({
             type: "command_result",
@@ -464,12 +485,98 @@ describe("HubServer", () => {
               answer: "HTTP MCP answer",
               chatUrl: "https://gemini.google.com/app/http",
               tabId: 101,
-              durationMs: 12
+              durationMs: 12,
+              selectedModel: payload.model,
+              selectedThinkingLevel: payload.thinkingLevel,
+              thinkingLevelApplied: true
+            }
+          })
+        );
+      } else if (msg.action === "list_models") {
+        ws.send(
+          JSON.stringify({
+            type: "command_result",
+            requestId: msg.requestId,
+            ok: true,
+            result: {
+              tabId: 101,
+              chatUrl: "https://gemini.google.com/app",
+              currentModel: "Pro",
+              currentThinkingLevel: "High",
+              models: [
+                { title: "빠른 모드", selected: false, disabled: false },
+                { title: "Pro", selected: true, disabled: false }
+              ],
+              thinkingLevels: [],
+              hasSeparateThinkingControl: false
+            }
+          })
+        );
+      } else if (msg.action === "select_model") {
+        const payload = msg.payload as { model?: string; thinkingLevel?: string };
+        if (payload.model === "missing-model") {
+          ws.send(
+            JSON.stringify({
+              type: "command_result",
+              requestId: msg.requestId,
+              ok: false,
+              error: {
+                code: "MODEL_NOT_FOUND",
+                message: "Model missing-model not found."
+              }
+            })
+          );
+          return;
+        }
+        ws.send(
+          JSON.stringify({
+            type: "command_result",
+            requestId: msg.requestId,
+            ok: true,
+            result: {
+              tabId: 101,
+              chatUrl: "https://gemini.google.com/app",
+              selectedModel: payload.model ?? "Pro",
+              selectedThinkingLevel: payload.thinkingLevel ?? null,
+              thinkingLevelApplied: true,
+              availableModels: [],
+              availableThinkingLevels: []
             }
           })
         );
       }
     });
+
+    const apiHeaders = {
+      Authorization: `Bearer ${hub.token}`,
+      "Content-Type": "application/json"
+    };
+
+    const modelsRes = await fetch(`${hub.baseUrl}/api/models`, {
+      method: "POST",
+      headers: apiHeaders,
+      body: JSON.stringify({})
+    });
+    expect(modelsRes.status).toBe(200);
+    const modelsJson = (await modelsRes.json()) as {
+      ok: true;
+      data: { currentModel: string };
+    };
+    expect(modelsJson.data.currentModel).toBe("Pro");
+
+    const notFoundRes = await fetch(`${hub.baseUrl}/api/select-model`, {
+      method: "POST",
+      headers: apiHeaders,
+      body: JSON.stringify({ model: "missing-model" })
+    });
+    expect(notFoundRes.status).toBe(404);
+
+    const selectRes = await fetch(`${hub.baseUrl}/api/select-model`, {
+      method: "POST",
+      headers: apiHeaders,
+      body: JSON.stringify({ model: "thinking", thinkingLevel: "medium" })
+    });
+    expect(selectRes.status).toBe(200);
 
     const getRes = await fetch(`${hub.baseUrl}/mcp`, {
       method: "GET",
@@ -490,9 +597,23 @@ describe("HubServer", () => {
     try {
       const listed = await client.listTools();
       expect(listed.tools.map((t) => t.name)).toContain("gemini_ask");
+      expect(listed.tools.map((t) => t.name)).toContain("gemini_list_models");
+      expect(listed.tools.map((t) => t.name)).toContain("gemini_select_model");
 
       const statusRes = await client.callTool({ name: "gemini_status", arguments: {} });
       expect(statusRes.isError).not.toBe(true);
+
+      const listModelsRes = await client.callTool({
+        name: "gemini_list_models",
+        arguments: {}
+      });
+      expect(listModelsRes.isError).not.toBe(true);
+
+      const selectModelRes = await client.callTool({
+        name: "gemini_select_model",
+        arguments: { model: "Pro", thinkingLevel: "high" }
+      });
+      expect(selectModelRes.isError).not.toBe(true);
 
       const askRes = await client.callTool({
         name: "gemini_ask",
@@ -500,6 +621,8 @@ describe("HubServer", () => {
       });
       const textContent = askRes.content as Array<{ type: string; text: string }>;
       expect(textContent[0]?.text).toContain("HTTP MCP answer");
+      expect(textContent[0]?.text).toContain("Model: pro");
+      expect(receivedAskPayloads[0]).toEqual({ model: "pro", thinkingLevel: "high" });
     } finally {
       await client.close();
     }

@@ -4,7 +4,9 @@ import {
   askGemini,
   clickNewChat,
   inspectDom,
+  listModelsFromDom,
   readChat,
+  selectModelInDom,
   stopGeneration
 } from "./dom/gemini.js";
 import type { ContentRequest, ContentResponse } from "./types.js";
@@ -13,7 +15,7 @@ const globalWithFlag = window as Window & { __agyGeminiBridgeLoaded?: boolean };
 const activeControllers = new Map<string, AbortController>();
 
 function toBridgeError(err: unknown): {
-  code: "EXTENSION_DISCONNECTED" | "AUTH_REQUIRED" | "CHALLENGE_DETECTED" | "SELECTOR_NOT_FOUND" | "TIMEOUT" | "CANCELLED" | "TAB_ERROR" | "INTERNAL_ERROR";
+  code: "EXTENSION_DISCONNECTED" | "AUTH_REQUIRED" | "CHALLENGE_DETECTED" | "SELECTOR_NOT_FOUND" | "MODEL_NOT_FOUND" | "TIMEOUT" | "CANCELLED" | "TAB_ERROR" | "INTERNAL_ERROR";
   message: string;
   partialText?: string;
   details?: Record<string, unknown>;
@@ -56,6 +58,8 @@ async function handleContentRequest(message: ContentRequest): Promise<ContentRes
             selectors,
             {
               prompt: message.prompt,
+              model: message.model,
+              thinkingLevel: message.thinkingLevel,
               timeoutMs: message.timeoutMs,
               includeThoughts: message.includeThoughts,
               signal: controller.signal
@@ -110,6 +114,21 @@ async function handleContentRequest(message: ContentRequest): Promise<ContentRes
         };
       }
 
+      case "LIST_MODELS": {
+        const selectors = mergeSelectors(message.selectorOverrides);
+        const result = await listModelsFromDom(document, window, selectors);
+        return { ok: true, data: result };
+      }
+
+      case "SELECT_MODEL": {
+        const selectors = mergeSelectors(message.selectorOverrides);
+        const result = await selectModelInDom(document, window, selectors, {
+          model: message.model,
+          thinkingLevel: message.thinkingLevel
+        });
+        return { ok: true, data: result };
+      }
+
       case "INSPECT_DOM": {
         const selectors = mergeSelectors(message.selectorOverrides);
         const inspection = inspectDom(document, window, selectors);
@@ -139,6 +158,8 @@ if (!globalWithFlag.__agyGeminiBridgeLoaded) {
       "NEW_CHAT_CLICK",
       "READ_CHAT",
       "STOP",
+      "LIST_MODELS",
+      "SELECT_MODEL",
       "INSPECT_DOM",
       "CANCEL"
     ]);

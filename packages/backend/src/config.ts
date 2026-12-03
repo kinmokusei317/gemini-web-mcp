@@ -15,6 +15,8 @@ export interface RuntimeConfig {
   tokenPath: string;
   pidPath: string;
   logPath: string;
+  defaultModel?: string;
+  defaultThinkingLevel?: string;
 }
 
 function parsePort(raw: string | undefined): number | undefined {
@@ -40,12 +42,21 @@ export function loadRuntimeConfig(overrides?: Partial<RuntimeConfig>): RuntimeCo
     process.env.GEMINI_WEB_CONFIG_DIR ??
     path.join(os.homedir(), ".config", "agy-gemini-web");
 
+  const defaultModel =
+    overrides?.defaultModel ??
+    (process.env.GEMINI_WEB_DEFAULT_MODEL?.trim() || undefined);
+  const defaultThinkingLevel =
+    overrides?.defaultThinkingLevel ??
+    (process.env.GEMINI_WEB_DEFAULT_THINKING_LEVEL?.trim() || undefined);
+
   return {
     host,
     port,
     configDir,
     tokenPath: overrides?.tokenPath ?? path.join(configDir, "token"),
     pidPath: overrides?.pidPath ?? path.join(configDir, "daemon.pid"),
-    logPath: overrides?.logPath ?? path.join(configDir, "daemon.log")
+    logPath: overrides?.logPath ?? path.join(configDir, "daemon.log"),
+    ...(defaultModel ? { defaultModel } : {}),
+    ...(defaultThinkingLevel ? { defaultThinkingLevel } : {})
   };
 }

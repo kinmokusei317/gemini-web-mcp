@@ -13,11 +13,16 @@ function printUsage(): void {
     "  status                               Show hub and extension status",
     "  ask <prompt> [options]               Send a prompt to Gemini Web",
     "    --new                              Start a new Gemini chat",
+    "    --model <name>                     Select Gemini Web model or alias",
+    "    --thinking-level <level>           Select thinking level (off..xhigh/max)",
+    "    --effort <level>                   Alias for --thinking-level",
     "    --url <chatUrl>                    Target a specific chat URL",
     "    --tab <tabId>                      Target a specific browser tab ID",
     "    --timeout <seconds>                Set timeout in seconds (default: 180)",
     "    --thoughts                         Include Gemini thoughts if available",
-    "  new-chat                             Start a new chat in Gemini Web",
+    "  new-chat [--model <name>]            Start a new chat in Gemini Web",
+    "  models [--url <url>] [--tab <id>]    List available Gemini models",
+    "  select-model [options]               Select model and thinking level",
     "  read [--url <url>] [--last <n>]      Read messages from the active chat",
     "  stop                                 Stop the active generation",
     "  inspect                              Run DOM selector diagnostics",
@@ -134,10 +139,20 @@ async function main(): Promise<void> {
   if (command === "ask") {
     const newChat = rest.includes("--new");
     const includeThoughts = rest.includes("--thoughts");
+    const model = getOptionValue(rest, "--model");
+    const thinkingLevel =
+      getOptionValue(rest, "--thinking-level") ?? getOptionValue(rest, "--effort");
     const chatUrl = getOptionValue(rest, "--url");
     const tabRaw = getOptionValue(rest, "--tab");
     const timeoutRaw = getOptionValue(rest, "--timeout");
-    const positional = collectPositionalArgs(rest, ["--url", "--tab", "--timeout"]);
+    const positional = collectPositionalArgs(rest, [
+      "--model",
+      "--thinking-level",
+      "--effort",
+      "--url",
+      "--tab",
+      "--timeout"
+    ]);
     const prompt = positional.join(" ").trim();
 
     if (!prompt) {
@@ -148,6 +163,8 @@ async function main(): Promise<void> {
 
     const result = await client.ask({
       prompt,
+      model,
+      thinkingLevel,
       newChat,
       chatUrl,
       tabId: tabRaw ? Number.parseInt(tabRaw, 10) : undefined,
@@ -158,12 +175,72 @@ async function main(): Promise<void> {
     if (includeThoughts && result.thoughts) {
       process.stdout.write(`## Thoughts\n\n${result.thoughts}\n\n## Answer\n\n`);
     }
-    process.stdout.write(`${result.answer}\n\n---\nChat URL: ${result.chatUrl}\nTab ID: ${result.tabId}\nDuration: ${result.durationMs} ms\n`);
+    const footerLines = [
+      "---",
+      `Chat URL: ${result.chatUrl}`,
+      `Tab ID: ${result.tabId}`,
+      `Duration: ${result.durationMs} ms`
+    ];
+    if (result.selectedModel) {
+      footerLines.push(`Model: ${result.selectedModel}`);
+    }
+    if (result.selectedThinkingLevel !== undefined) {
+      footerLines.push(
+        `Thinking Level: ${result.selectedThinkingLevel} (applied=${Boolean(result.thinkingLevelApplied)})`
+      );
+    }
+    if (result.modelNote) {
+      footerLines.push(`Model Note: ${result.modelNote}`);
+    }
+    process.stdout.write(`${result.answer}\n\n${footerLines.join("\n")}\n`);
     return;
   }
 
   if (command === "new-chat") {
-    const result = await client.newChat({});
+    const model = getOptionValue(rest, "--model");
+    const thinkingLevel =
+      getOptionValue(rest, "--thinking-level") ?? getOptionValue(rest, "--effort");
+    const tabRaw = getOptionValue(rest, "--tab");
+    const result = await client.newChat({
+      model,
+      thinkingLevel,
+      tabId: tabRaw ? Number.parseInt(tabRaw, 10) : undefined
+    });
+    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    return;
+  }
+
+  if (command === "models") {
+    const chatUrl = getOptionValue(rest, "--url");
+    const tabRaw = getOptionValue(rest, "--tab");
+    const result = await client.listModels({
+      chatUrl,
+      tabId: tabRaw ? Number.parseInt(tabRaw, 10) : undefined
+    });
+    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    return;
+  }
+
+  if (command === "select-model") {
+    const model = getOptionValue(rest, "--model");
+    const thinkingLevel =
+      getOptionValue(rest, "--thinking-level") ?? getOptionValue(rest, "--effort");
+    const chatUrl = getOptionValue(rest, "--url");
+    const tabRaw = getOptionValue(rest, "--tab");
+    const positional = collectPositionalArgs(rest, [
+      "--model",
+      "--thinking-level",
+      "--effort",
+      "--url",
+      "--tab"
+    ]);
+    const effectiveModel = model ?? positional[0];
+    const result = await client.selectModel({
+      model: effectiveModel,
+      thinkingLevel,
+      chatUrl,
+      tabId: tabRaw ? Number.parseInt(tabRaw, 10) : undefined
+    });
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
     return;
   }

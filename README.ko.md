@@ -55,18 +55,31 @@ agy mcp list
 
 ## 제공되는 MCP 도구
 
-- `gemini_ask`: Gemini 웹에 질문을 입력하고 완료된 Markdown 답변을 반환 (`newChat`, `chatUrl`, `tabId`, `timeoutSeconds`, `includeThoughts`, `openNewTab`, `focusTab` 지원)
-- `gemini_new_chat`: 새 Gemini 채팅 시작
+- `gemini_ask`: Gemini 웹에 질문을 입력하고 완료된 Markdown 답변을 반환 (`model`, `thinkingLevel`, `newChat`, `chatUrl`, `tabId`, `timeoutSeconds`, `includeThoughts`, `openNewTab`, `focusTab` 지원)
+- `gemini_new_chat`: 새 Gemini 채팅 시작 (`model`, `thinkingLevel` 지정 가능)
+- `gemini_list_models`: 현재 Gemini 웹 탭에서 선택 가능한 모델과 사고 수준 컨트롤 목록 조회
+- `gemini_select_model`: Gemini 웹의 모델과 사고 수준 변경 (`model`, `thinkingLevel`)
 - `gemini_read_chat`: 현재 열려 있는 Gemini 대화 내역을 Markdown으로 읽기
 - `gemini_stop`: 생성 중인 응답 중지
 - `gemini_status`: Hub 데몬 상태, 연결된 확장 정보, 열린 Gemini 탭 목록, 최근 로그 조회
-- `gemini_inspect_dom`: Gemini 페이지 DOM 셀렉터 매칭 여부 및 인증/챌린지 상태 진단
+- `gemini_inspect_dom`: Gemini 페이지 DOM 셀렉터 매칭 여부, 현재 모델, 툴바 버튼 및 인증/챌린지 상태 진단
+
+## 모델 및 사고 수준 지정
+
+`gemini_ask`, `gemini_new_chat`, `gemini_select_model` 호출 시 `model`과 `thinkingLevel`을 전달할 수 있습니다.
+
+- `model`: `fast`, `thinking`, `pro`, `deep-think` 또는 Gemini 웹 메뉴에 표시된 이름(`빠른 모드`, `사고 모드`, `Pro`, `gemini-2.5-pro` 등)
+- `thinkingLevel`: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `auto`
+- 허브 데몬 환경 변수로 기본값 지정 가능: `GEMINI_WEB_DEFAULT_MODEL`, `GEMINI_WEB_DEFAULT_THINKING_LEVEL`
+- Gemini 웹 UI에 별도의 사고 수준 드롭다운/라디오 버튼이 없고 통합 모드 메뉴(`빠른 모드`/`사고 모드`/`Pro`/`Deep Think`)만 제공되는 경우, `model`을 생략하면 `thinkingLevel`에 맞는 통합 모드로 자동 매핑됩니다.
 
 ## CLI 사용 예시
 
 ```bash
 node packages/backend/dist/cli.js status
-node packages/backend/dist/cli.js ask "안녕하세요, 간단히 자기소개 해주세요." --new
+node packages/backend/dist/cli.js models
+node packages/backend/dist/cli.js select-model --model pro --thinking-level high
+node packages/backend/dist/cli.js ask "안녕하세요, 간단히 자기소개 해주세요." --new --model pro --thinking-level high
 node packages/backend/dist/cli.js read --last 4
 node packages/backend/dist/cli.js inspect
 node packages/backend/dist/cli.js daemon stop

@@ -8,10 +8,14 @@ import type {
   HubStatus,
   InspectDomCommandResult,
   InspectDomPayload,
+  ListModelsPayload,
+  ListModelsResult,
   NewChatPayload,
   NewChatResult,
   ReadChatPayload,
   ReadChatResult,
+  SelectModelPayload,
+  SelectModelResult,
   StopPayload,
   StopResult
 } from "@agy-gemini-web/protocol";
@@ -192,5 +196,13 @@ export class HubClient implements GeminiExecutor {
 
   inspectDom(payload: InspectDomPayload = {}): Promise<InspectDomCommandResult> {
     return this.request<InspectDomCommandResult>("POST", "/api/inspect-dom", payload, 30_000);
+  }
+
+  listModels(payload: ListModelsPayload = {}): Promise<ListModelsResult> {
+    return this.request<ListModelsResult>("POST", "/api/models", payload, 30_000);
+  }
+
+  selectModel(payload: SelectModelPayload): Promise<SelectModelResult> {
+    return this.request<SelectModelResult>("POST", "/api/select-model", payload, 30_000);
   }
 }

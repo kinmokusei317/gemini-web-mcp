@@ -89,7 +89,11 @@ describe("mcp-stdio transport integration", () => {
               })
             );
           } else if (cmd.action === "ask") {
-            const payload = cmd.payload as { prompt: string };
+            const payload = cmd.payload as {
+              prompt: string;
+              model?: string;
+              thinkingLevel?: string;
+            };
             ws.send(
               JSON.stringify({
                 type: "command_result",
@@ -99,7 +103,45 @@ describe("mcp-stdio transport integration", () => {
                   answer: `Stdio answer for: ${payload.prompt}`,
                   chatUrl: "https://gemini.google.com/app/stdio-chat",
                   tabId: 55,
-                  durationMs: 18
+                  durationMs: 18,
+                  selectedModel: payload.model,
+                  selectedThinkingLevel: payload.thinkingLevel,
+                  thinkingLevelApplied: Boolean(payload.thinkingLevel)
+                }
+              })
+            );
+          } else if (cmd.action === "list_models") {
+            ws.send(
+              JSON.stringify({
+                type: "command_result",
+                requestId: cmd.requestId,
+                ok: true,
+                result: {
+                  tabId: 55,
+                  chatUrl: "https://gemini.google.com/app",
+                  currentModel: "Pro",
+                  currentThinkingLevel: null,
+                  models: [{ title: "Pro", selected: true, disabled: false }],
+                  thinkingLevels: [],
+                  hasSeparateThinkingControl: false
+                }
+              })
+            );
+          } else if (cmd.action === "select_model") {
+            const payload = cmd.payload as { model?: string; thinkingLevel?: string };
+            ws.send(
+              JSON.stringify({
+                type: "command_result",
+                requestId: cmd.requestId,
+                ok: true,
+                result: {
+                  tabId: 55,
+                  chatUrl: "https://gemini.google.com/app",
+                  selectedModel: payload.model ?? "Pro",
+                  selectedThinkingLevel: payload.thinkingLevel ?? null,
+                  thinkingLevelApplied: true,
+                  availableModels: [],
+                  availableThinkingLevels: []
                 }
               })
             );
@@ -139,8 +181,10 @@ describe("mcp-stdio transport integration", () => {
     expect(names).toEqual([
       "gemini_ask",
       "gemini_inspect_dom",
+      "gemini_list_models",
       "gemini_new_chat",
       "gemini_read_chat",
+      "gemini_select_model",
       "gemini_status",
       "gemini_stop"
     ]);
@@ -150,13 +194,24 @@ describe("mcp-stdio transport integration", () => {
     const statusText = (statusResult.content as Array<{ type: string; text: string }>)[0]?.text ?? "";
     expect(JSON.parse(statusText).extensionConnected).toBe(true);
 
+    const listModelsRes = await client.callTool({ name: "gemini_list_models", arguments: {} });
+    expect(listModelsRes.isError).not.toBe(true);
+
+    const selectRes = await client.callTool({
+      name: "gemini_select_model",
+      arguments: { model: "pro", thinkingLevel: "high" }
+    });
+    expect(selectRes.isError).not.toBe(true);
+
     const askResult = await client.callTool({
       name: "gemini_ask",
-      arguments: { prompt: "Ping from agy" }
+      arguments: { prompt: "Ping from agy", model: "pro", thinkingLevel: "high" }
     });
     expect(askResult.isError).not.toBe(true);
     const askText = (askResult.content as Array<{ type: string; text: string }>)[0]?.text ?? "";
     expect(askText).toContain("Stdio answer for: Ping from agy");
+    expect(askText).toContain("Model: pro");
+    expect(askText).toContain("Thinking Level: high (applied=true)");
     expect(askText).toContain("https://gemini.google.com/app/stdio-chat");
     expect(stderrLines.join("")).toBe("");
   }, 15_000);

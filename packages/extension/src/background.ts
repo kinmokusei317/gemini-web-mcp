@@ -6,8 +6,10 @@ import type {
   GeminiTabInfo,
   HubToExtensionMessage,
   InspectDomPayload,
+  ListModelsPayload,
   NewChatPayload,
   ReadChatPayload,
+  SelectModelPayload,
   SelectorConfig,
   StopPayload
 } from "@agy-gemini-web/protocol";
@@ -18,10 +20,12 @@ import type {
   ContentRequest,
   ContentResponse,
   InspectDomContentData,
+  ListModelsContentData,
   PopupRequest,
   PopupResponse,
   PopupState,
   ReadChatContentData,
+  SelectModelContentData,
   StopContentData
 } from "./types.js";
 
@@ -392,6 +396,23 @@ async function handleHubCommand(msg: CommandMessage): Promise<void> {
           selectorOverrides
         });
         await ensureContentScript(tab.id);
+        let selectionFields: Record<string, unknown> = {};
+        if (payload.model?.trim() || payload.thinkingLevel?.trim()) {
+          const selection = await sendTabCommand<SelectModelContentData>(tab.id, {
+            type: "SELECT_MODEL",
+            model: payload.model,
+            thinkingLevel: payload.thinkingLevel,
+            selectorOverrides
+          });
+          selectionFields = {
+            ...(selection.selectedModel ? { selectedModel: selection.selectedModel } : {}),
+            ...(selection.selectedThinkingLevel
+              ? { selectedThinkingLevel: selection.selectedThinkingLevel }
+              : {}),
+            thinkingLevelApplied: selection.thinkingLevelApplied,
+            ...(selection.note ? { modelNote: selection.note } : {})
+          };
+        }
         const latestTab = await chrome.tabs.get(tab.id);
         addLog(`Opened new Gemini chat in tab ${tab.id}.`);
         sendToHub({
@@ -400,7 +421,8 @@ async function handleHubCommand(msg: CommandMessage): Promise<void> {
           ok: true,
           result: {
             chatUrl: latestTab.url ?? GEMINI_APP_URL,
-            tabId: tab.id
+            tabId: tab.id,
+            ...selectionFields
           }
         });
         return;
@@ -428,6 +450,8 @@ async function handleHubCommand(msg: CommandMessage): Promise<void> {
             type: "ASK",
             requestId: msg.requestId,
             prompt: payload.prompt,
+            model: payload.model,
+            thinkingLevel: payload.thinkingLevel,
             timeoutMs: msg.timeoutMs ?? 180_000,
             includeThoughts: payload.includeThoughts,
             selectorOverrides
@@ -483,6 +507,55 @@ async function handleHubCommand(msg: CommandMessage): Promise<void> {
           selectorOverrides
         });
         addLog(`Stop command in tab ${tab.id}: stopped=${data.stopped}.`);
+        sendToHub({
+          type: "command_result",
+          requestId: msg.requestId,
+          ok: true,
+          result: {
+            ...data,
+            tabId: tab.id
+          }
+        });
+        return;
+      }
+
+      case "list_models": {
+        const payload = msg.payload as ListModelsPayload;
+        const tab = await resolveTargetTab({
+          tabId: payload.tabId,
+          chatUrl: payload.chatUrl
+        });
+        const data = await sendTabCommand<ListModelsContentData>(tab.id, {
+          type: "LIST_MODELS",
+          selectorOverrides
+        });
+        sendToHub({
+          type: "command_result",
+          requestId: msg.requestId,
+          ok: true,
+          result: {
+            ...data,
+            tabId: tab.id
+          }
+        });
+        return;
+      }
+
+      case "select_model": {
+        const payload = msg.payload as SelectModelPayload;
+        const tab = await resolveTargetTab({
+          tabId: payload.tabId,
+          chatUrl: payload.chatUrl
+        });
+        const data = await sendTabCommand<SelectModelContentData>(tab.id, {
+          type: "SELECT_MODEL",
+          model: payload.model,
+          thinkingLevel: payload.thinkingLevel,
+          selectorOverrides
+        });
+        addLog(
+          `Selected Gemini model="${data.selectedModel ?? "-"}" thinking="${data.selectedThinkingLevel ?? "-"}" in tab ${tab.id}.`
+        );
         sendToHub({
           type: "command_result",
           requestId: msg.requestId,

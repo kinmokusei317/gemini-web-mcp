@@ -6,10 +6,14 @@ import type {
   HubStatus,
   InspectDomCommandResult,
   InspectDomPayload,
+  ListModelsPayload,
+  ListModelsResult,
   NewChatPayload,
   NewChatResult,
   ReadChatPayload,
   ReadChatResult,
+  SelectModelPayload,
+  SelectModelResult,
   StopPayload,
   StopResult
 } from "@agy-gemini-web/protocol";
@@ -50,4 +54,6 @@ export interface GeminiExecutor {
   stop(payload?: StopPayload): Promise<StopResult>;
   status(): Promise<HubStatus>;
   inspectDom(payload?: InspectDomPayload): Promise<InspectDomCommandResult>;
+  listModels(payload?: ListModelsPayload): Promise<ListModelsResult>;
+  selectModel(payload: SelectModelPayload): Promise<SelectModelResult>;
 }

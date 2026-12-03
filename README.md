@@ -69,12 +69,25 @@ agy mcp list
 
 ## Available MCP Tools
 
-- `gemini_ask`: Send a prompt to Gemini Web and return the Markdown answer.
-- `gemini_new_chat`: Open a new chat session in Gemini Web.
+- `gemini_ask`: Send a prompt to Gemini Web and return the Markdown answer. Accepts optional `model` and `thinkingLevel`.
+- `gemini_new_chat`: Open a new chat session in Gemini Web. Accepts optional `model` and `thinkingLevel`.
+- `gemini_list_models`: List available Gemini Web models and thinking controls on the active tab.
+- `gemini_select_model`: Select a Gemini Web model and thinking level on the target tab.
 - `gemini_read_chat`: Read messages from an open Gemini chat as Markdown.
 - `gemini_stop`: Stop the active Gemini response generation.
 - `gemini_status`: Return hub status, open Gemini tabs, and recent hub logs.
 - `gemini_inspect_dom`: Inspect DOM selector matches and page auth state.
+
+## Model and Thinking-Level Selection
+
+Pass `model` (`fast`, `thinking`, `pro`, `deep-think`, or a shown Gemini Web label) and `thinkingLevel` (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `auto`) to `gemini_ask`, `gemini_new_chat`, or `gemini_select_model`.
+
+You can also set default environment variables for the hub daemon:
+
+- `GEMINI_WEB_DEFAULT_MODEL`: Default model applied when `gemini_ask` omits `model`.
+- `GEMINI_WEB_DEFAULT_THINKING_LEVEL`: Default thinking level applied when `gemini_ask` omits `thinkingLevel`.
+
+When the Gemini Web page provides only an integrated mode menu without a separate thinking control, `thinkingLevel` maps to the closest integrated mode when you omit `model`.
 
 ## CLI Usage
 
@@ -82,7 +95,9 @@ The backend package includes the `agy-gemini-web` CLI:
 
 ```bash
 node packages/backend/dist/cli.js status
-node packages/backend/dist/cli.js ask "Summarize this topic." --new
+node packages/backend/dist/cli.js models
+node packages/backend/dist/cli.js select-model --model pro --thinking-level high
+node packages/backend/dist/cli.js ask "Summarize this topic." --new --model pro --thinking-level high
 node packages/backend/dist/cli.js read --last 4
 node packages/backend/dist/cli.js inspect
 node packages/backend/dist/cli.js daemon stop

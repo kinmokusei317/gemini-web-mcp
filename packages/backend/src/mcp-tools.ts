@@ -17,6 +17,8 @@ function formatToolError(err: unknown): {
         "Complete the verification challenge in your browser window, then run the command again.",
       SELECTOR_NOT_FOUND:
         "Run gemini_inspect_dom to inspect selector matches on the active Gemini page.",
+      MODEL_NOT_FOUND:
+        "Run gemini_list_models to list available models and thinking levels on this page.",
       TIMEOUT: "Wait or increase timeoutSeconds, or run gemini_read_chat to read partial output.",
       CANCELLED: "The caller cancelled the request.",
       TAB_ERROR: "Open https://gemini.google.com in a browser tab and retry.",
@@ -27,6 +29,10 @@ function formatToolError(err: unknown): {
       `Error [${err.code}]: ${err.message}`,
       `Action: ${hints[err.code] ?? "Inspect bridge status with gemini_status."}`
     ];
+
+    if (err.details) {
+      parts.push(`\nDetails:\n${JSON.stringify(err.details, null, 2)}`);
+    }
 
     if (err.partialText) {
       parts.push(`\nPartial response:\n${err.partialText}`);
@@ -55,6 +61,14 @@ export function registerGeminiTools(server: McpServer, executor: GeminiExecutor)
       description: "Send a prompt to the Gemini web app and return the response as Markdown.",
       inputSchema: z.object({
         prompt: z.string().min(1).describe("Prompt text to send to Gemini."),
+        model: z
+          .string()
+          .optional()
+          .describe("Target Gemini Web model name or alias (fast, thinking, pro, deep-think)."),
+        thinkingLevel: z
+          .string()
+          .optional()
+          .describe("Target thinking level (off, minimal, low, medium, high, xhigh, max, auto)."),
         newChat: z.boolean().optional().describe("Start a new chat before you send the prompt."),
         chatUrl: z.string().optional().describe("Target Gemini chat URL to open or reuse."),
         tabId: z.number().int().optional().describe("Target browser tab ID."),
@@ -78,6 +92,8 @@ export function registerGeminiTools(server: McpServer, executor: GeminiExecutor)
       try {
         const result = await executor.ask({
           prompt: args.prompt,
+          model: args.model,
+          thinkingLevel: args.thinkingLevel,
           newChat: args.newChat,
           chatUrl: args.chatUrl,
           tabId: args.tabId,
@@ -92,9 +108,26 @@ export function registerGeminiTools(server: McpServer, executor: GeminiExecutor)
           sections.push(`## Thoughts\n\n${result.thoughts}`);
         }
         sections.push(result.answer);
-        sections.push(
-          `---\nChat URL: ${result.chatUrl}\nTab ID: ${result.tabId}\nDuration: ${result.durationMs} ms`
-        );
+        const footerLines = [
+          "---",
+          `Chat URL: ${result.chatUrl}`,
+          `Tab ID: ${result.tabId}`,
+          `Duration: ${result.durationMs} ms`
+        ];
+        if (result.selectedModel) {
+          footerLines.push(`Model: ${result.selectedModel}`);
+        }
+        if (result.selectedThinkingLevel !== undefined) {
+          footerLines.push(
+            `Thinking Level: ${result.selectedThinkingLevel} (applied=${Boolean(result.thinkingLevelApplied)})`
+          );
+        } else if (result.thinkingLevelApplied === false) {
+          footerLines.push("Thinking Level: not applied");
+        }
+        if (result.modelNote) {
+          footerLines.push(`Model Note: ${result.modelNote}`);
+        }
+        sections.push(footerLines.join("\n"));
 
         return {
           content: [{ type: "text", text: sections.join("\n\n") }]
@@ -115,7 +148,15 @@ export function registerGeminiTools(server: McpServer, executor: GeminiExecutor)
           .boolean()
           .optional()
           .describe("Open a new browser tab instead of reusing an open tab."),
-        focusTab: z.boolean().optional().describe("Focus the Gemini tab.")
+        focusTab: z.boolean().optional().describe("Focus the Gemini tab."),
+        model: z
+          .string()
+          .optional()
+          .describe("Target Gemini Web model name or alias."),
+        thinkingLevel: z
+          .string()
+          .optional()
+          .describe("Target thinking level (off, minimal, low, medium, high, xhigh, max, auto).")
       })
     },
     async (args) => {
@@ -123,7 +164,9 @@ export function registerGeminiTools(server: McpServer, executor: GeminiExecutor)
         const result = await executor.newChat({
           tabId: args.tabId,
           openNewTab: args.openNewTab,
-          focusTab: args.focusTab
+          focusTab: args.focusTab,
+          model: args.model,
+          thinkingLevel: args.thinkingLevel
         });
         return {
           content: [{ type: "text", text: JSON.stringify(result, null, 2) }]
@@ -224,6 +267,64 @@ export function registerGeminiTools(server: McpServer, executor: GeminiExecutor)
     async (args) => {
       try {
         const result = await executor.inspectDom({
+          tabId: args.tabId,
+          chatUrl: args.chatUrl
+        });
+        return {
+          content: [{ type: "text", text: JSON.stringify(result, null, 2) }]
+        };
+      } catch (err) {
+        return formatToolError(err);
+      }
+    }
+  );
+
+  server.registerTool(
+    "gemini_list_models",
+    {
+      description: "List available Gemini Web models and thinking controls on the active tab.",
+      inputSchema: z.object({
+        tabId: z.number().int().optional().describe("Target browser tab ID."),
+        chatUrl: z.string().optional().describe("Target Gemini chat URL.")
+      })
+    },
+    async (args) => {
+      try {
+        const result = await executor.listModels({
+          tabId: args.tabId,
+          chatUrl: args.chatUrl
+        });
+        return {
+          content: [{ type: "text", text: JSON.stringify(result, null, 2) }]
+        };
+      } catch (err) {
+        return formatToolError(err);
+      }
+    }
+  );
+
+  server.registerTool(
+    "gemini_select_model",
+    {
+      description: "Select a Gemini Web model and thinking level on the target tab.",
+      inputSchema: z.object({
+        model: z
+          .string()
+          .optional()
+          .describe("Target Gemini Web model name or alias."),
+        thinkingLevel: z
+          .string()
+          .optional()
+          .describe("Target thinking level (off, minimal, low, medium, high, xhigh, max, auto)."),
+        tabId: z.number().int().optional().describe("Target browser tab ID."),
+        chatUrl: z.string().optional().describe("Target Gemini chat URL.")
+      })
+    },
+    async (args) => {
+      try {
+        const result = await executor.selectModel({
+          model: args.model,
+          thinkingLevel: args.thinkingLevel,
           tabId: args.tabId,
           chatUrl: args.chatUrl
         });
