@@ -1,0 +1,282 @@
+import type { SelectorConfig } from "./selectors.js";
+
+/**
+ * Typed error codes returned across the bridge.
+ */
+export type BridgeErrorCode =
+  | "EXTENSION_DISCONNECTED"
+  | "AUTH_REQUIRED"
+  | "CHALLENGE_DETECTED"
+  | "SELECTOR_NOT_FOUND"
+  | "TIMEOUT"
+  | "CANCELLED"
+  | "TAB_ERROR"
+  | "INTERNAL_ERROR";
+
+/**
+ * Structured error returned by the extension or hub.
+ */
+export interface BridgeError {
+  code: BridgeErrorCode;
+  message: string;
+  partialText?: string;
+  details?: Record<string, unknown>;
+}
+
+/**
+ * Metadata for one open Gemini browser tab.
+ */
+export interface GeminiTabInfo {
+  tabId: number;
+  url: string;
+  title: string;
+  active: boolean;
+  discarded?: boolean;
+  status?: string;
+}
+
+/**
+ * Single conversation message extracted from Gemini Web.
+ */
+export interface ChatMessage {
+  role: "user" | "model";
+  text: string;
+  thoughts?: string;
+}
+
+/**
+ * Selector probe entry from DOM diagnostics.
+ */
+export interface SelectorDiagnostic {
+  matchedSelector: string | null;
+  count: number;
+  visibleCount: number;
+}
+
+/**
+ * Full DOM diagnostic result for a Gemini tab.
+ */
+export interface DomInspectionResult {
+  url: string;
+  title: string;
+  authRequired: boolean;
+  challengeDetected: boolean;
+  issueDetails?: string;
+  selectors: Record<keyof SelectorConfig, SelectorDiagnostic>;
+}
+
+/**
+ * Supported bridge commands sent from Hub to Extension.
+ */
+export type CommandAction =
+  | "ask"
+  | "new_chat"
+  | "read_chat"
+  | "stop"
+  | "list_tabs"
+  | "inspect_dom";
+
+export interface AskPayload {
+  prompt: string;
+  newChat?: boolean;
+  chatUrl?: string;
+  tabId?: number;
+  timeoutMs?: number;
+  includeThoughts?: boolean;
+  openNewTab?: boolean;
+  focusTab?: boolean;
+}
+
+export interface AskResult {
+  answer: string;
+  thoughts?: string;
+  chatUrl: string;
+  tabId: number;
+  durationMs: number;
+}
+
+export interface NewChatPayload {
+  tabId?: number;
+  openNewTab?: boolean;
+  focusTab?: boolean;
+}
+
+export interface NewChatResult {
+  chatUrl: string;
+  tabId: number;
+}
+
+export interface ReadChatPayload {
+  chatUrl?: string;
+  tabId?: number;
+  lastN?: number;
+  includeThoughts?: boolean;
+}
+
+export interface ReadChatResult {
+  chatUrl: string;
+  tabId: number;
+  messages: ChatMessage[];
+}
+
+export interface StopPayload {
+  tabId?: number;
+  chatUrl?: string;
+}
+
+export interface StopResult {
+  stopped: boolean;
+  chatUrl: string;
+  tabId: number;
+}
+
+export interface ListTabsPayload {
+  includeInactive?: boolean;
+}
+
+export interface ListTabsResult {
+  tabs: GeminiTabInfo[];
+}
+
+export interface InspectDomPayload {
+  tabId?: number;
+  chatUrl?: string;
+}
+
+export interface InspectDomCommandResult extends DomInspectionResult {
+  tabId: number;
+}
+
+export interface CommandPayloadMap {
+  ask: AskPayload;
+  new_chat: NewChatPayload;
+  read_chat: ReadChatPayload;
+  stop: StopPayload;
+  list_tabs: ListTabsPayload;
+  inspect_dom: InspectDomPayload;
+}
+
+export interface CommandResultMap {
+  ask: AskResult;
+  new_chat: NewChatResult;
+  read_chat: ReadChatResult;
+  stop: StopResult;
+  list_tabs: ListTabsResult;
+  inspect_dom: InspectDomCommandResult;
+}
+
+export type ProgressStage =
+  | "navigating"
+  | "injecting"
+  | "submitted"
+  | "thinking"
+  | "streaming";
+
+export interface HelloMessage {
+  type: "hello";
+  token: string;
+  extensionVersion: string;
+  clientId: string;
+  tabs?: GeminiTabInfo[];
+}
+
+export interface PongMessage {
+  type: "pong";
+  ts: number;
+}
+
+export interface CommandProgressMessage {
+  type: "command_progress";
+  requestId: string;
+  stage: ProgressStage;
+  partialText?: string;
+  ts: number;
+}
+
+export type CommandResultMessage =
+  | {
+      type: "command_result";
+      requestId: string;
+      ok: true;
+      result: unknown;
+    }
+  | {
+      type: "command_result";
+      requestId: string;
+      ok: false;
+      error: BridgeError;
+    };
+
+export interface TabsUpdateMessage {
+  type: "tabs_update";
+  tabs: GeminiTabInfo[];
+}
+
+export type ExtensionToHubMessage =
+  | HelloMessage
+  | PongMessage
+  | CommandProgressMessage
+  | CommandResultMessage
+  | TabsUpdateMessage;
+
+export interface HelloAckMessage {
+  type: "hello_ack";
+  heartbeatIntervalMs: number;
+  serverVersion: string;
+}
+
+export interface PingMessage {
+  type: "ping";
+  ts: number;
+}
+
+export interface CommandMessage<A extends CommandAction = CommandAction> {
+  type: "command";
+  requestId: string;
+  action: A;
+  payload: CommandPayloadMap[A];
+  timeoutMs: number;
+}
+
+export interface CancelMessage {
+  type: "cancel";
+  requestId: string;
+  reason?: string;
+}
+
+export type HubToExtensionMessage =
+  | HelloAckMessage
+  | PingMessage
+  | CommandMessage
+  | CancelMessage;
+
+/**
+ * Structured event entry stored in the hub log buffer.
+ */
+export interface LogEntry {
+  ts: string;
+  level: "info" | "warn" | "error";
+  event: string;
+  message: string;
+  requestId?: string;
+}
+
+/**
+ * Snapshot of the hub state returned by /api/status.
+ */
+export interface HubStatus {
+  ok: boolean;
+  pid: number;
+  version: string;
+  uptimeMs: number;
+  extensionConnected: boolean;
+  extensionVersion: string | null;
+  clientId: string | null;
+  lastHeartbeatAt: string | null;
+  queue: {
+    activeId: string | null;
+    pendingCount: number;
+  };
+  tabs: GeminiTabInfo[];
+  logs: LogEntry[];
+}

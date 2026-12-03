@@ -1,0 +1,163 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import type {
+  CommandMessage,
+  ExtensionToHubMessage,
+  HubToExtensionMessage
+} from "@agy-gemini-web/protocol";
+import { afterEach, describe, expect, it } from "vitest";
+import { WebSocket } from "ws";
+import { loadRuntimeConfig } from "../src/config.js";
+import { HubServer } from "../src/hub.js";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const mcpStdioScript = path.resolve(__dirname, "..", "dist", "mcp-stdio.js");
+
+const cleanups: Array<() => Promise<void>> = [];
+
+afterEach(async () => {
+  while (cleanups.length > 0) {
+    const fn = cleanups.pop();
+    if (fn) {
+      await fn();
+    }
+  }
+});
+
+describe("mcp-stdio transport integration", () => {
+  it("lists all 6 Gemini tools and executes gemini_ask cleanly over stdio", async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "agy-gemini-stdio-"));
+    const config = loadRuntimeConfig({ port: 0, configDir: tempDir });
+    const hub = new HubServer({ config });
+    await hub.start();
+
+    const ws = new WebSocket(hub.wsUrl, {
+      headers: { origin: "chrome-extension://stdio-test-extension" }
+    });
+
+    await new Promise<void>((resolve, reject) => {
+      ws.once("error", reject);
+      ws.once("open", () => {
+        const hello: ExtensionToHubMessage = {
+          type: "hello",
+          token: hub.token,
+          extensionVersion: "0.1.0",
+          clientId: "stdio-mock",
+          tabs: [
+            {
+              tabId: 55,
+              url: "https://gemini.google.com/app",
+              title: "Gemini",
+              active: true
+            }
+          ]
+        };
+        ws.send(JSON.stringify(hello));
+      });
+      ws.on("message", (raw) => {
+        const msg = JSON.parse(raw.toString("utf8")) as HubToExtensionMessage;
+        if (msg.type === "hello_ack") {
+          resolve();
+          return;
+        }
+        if (msg.type === "ping") {
+          ws.send(JSON.stringify({ type: "pong", ts: Date.now() }));
+          return;
+        }
+        if (msg.type === "command") {
+          const cmd = msg as CommandMessage;
+          if (cmd.action === "list_tabs") {
+            ws.send(
+              JSON.stringify({
+                type: "command_result",
+                requestId: cmd.requestId,
+                ok: true,
+                result: {
+                  tabs: [
+                    {
+                      tabId: 55,
+                      url: "https://gemini.google.com/app",
+                      title: "Gemini",
+                      active: true
+                    }
+                  ]
+                }
+              })
+            );
+          } else if (cmd.action === "ask") {
+            const payload = cmd.payload as { prompt: string };
+            ws.send(
+              JSON.stringify({
+                type: "command_result",
+                requestId: cmd.requestId,
+                ok: true,
+                result: {
+                  answer: `Stdio answer for: ${payload.prompt}`,
+                  chatUrl: "https://gemini.google.com/app/stdio-chat",
+                  tabId: 55,
+                  durationMs: 18
+                }
+              })
+            );
+          }
+        }
+      });
+    });
+
+    const stderrLines: string[] = [];
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [mcpStdioScript],
+      env: {
+        ...process.env,
+        GEMINI_WEB_PORT: String(hub.port),
+        GEMINI_WEB_CONFIG_DIR: tempDir
+      },
+      stderr: "pipe"
+    });
+    transport.stderr?.on("data", (chunk: Buffer) => {
+      stderrLines.push(chunk.toString("utf8"));
+    });
+
+    const client = new Client({ name: "stdio-test-client", version: "0.1.0" });
+
+    cleanups.push(async () => {
+      await client.close().catch(() => {});
+      ws.terminate();
+      await hub.close();
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    });
+
+    await client.connect(transport);
+
+    const toolsResult = await client.listTools();
+    const names = toolsResult.tools.map((t) => t.name).sort();
+    expect(names).toEqual([
+      "gemini_ask",
+      "gemini_inspect_dom",
+      "gemini_new_chat",
+      "gemini_read_chat",
+      "gemini_status",
+      "gemini_stop"
+    ]);
+
+    const statusResult = await client.callTool({ name: "gemini_status", arguments: {} });
+    expect(statusResult.isError).not.toBe(true);
+    const statusText = (statusResult.content as Array<{ type: string; text: string }>)[0]?.text ?? "";
+    expect(JSON.parse(statusText).extensionConnected).toBe(true);
+
+    const askResult = await client.callTool({
+      name: "gemini_ask",
+      arguments: { prompt: "Ping from agy" }
+    });
+    expect(askResult.isError).not.toBe(true);
+    const askText = (askResult.content as Array<{ type: string; text: string }>)[0]?.text ?? "";
+    expect(askText).toContain("Stdio answer for: Ping from agy");
+    expect(askText).toContain("https://gemini.google.com/app/stdio-chat");
+    expect(stderrLines.join("")).toBe("");
+  }, 15_000);
+});

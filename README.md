@@ -1,0 +1,98 @@
+# AGY Gemini Web Bridge
+
+This project connects `agy` to Gemini Web (`https://gemini.google.com`) through a local hub daemon and a Chromium Manifest V3 extension.
+
+## Architecture
+
+The workspace contains three packages:
+
+1. `packages/protocol`: Shared TypeScript message types, error codes, and DOM selector definitions.
+2. `packages/backend`: Local HTTP and WebSocket hub daemon, CLI, and MCP server (`stdio` and Streamable HTTP).
+3. `packages/extension`: Chromium Manifest V3 extension for Brave, Chrome, Edge, and Arc.
+
+Data flows in this sequence:
+
+1. `agy` starts `packages/backend/dist/mcp-stdio.js` over stdio.
+2. The MCP stdio adapter connects to the local hub daemon on `127.0.0.1:43123` and starts the daemon when no daemon runs.
+3. The browser extension maintains an authenticated WebSocket connection to `ws://127.0.0.1:43123/ws`.
+4. The hub serializes write commands and forwards them to the active Gemini tab through the extension content script.
+5. The content script converts the Gemini reply DOM to Markdown and returns the result through the hub to `agy`.
+
+## Security Boundaries
+
+- The hub binds only to `127.0.0.1`.
+- WebSocket upgrades require a `chrome-extension://` or `moz-extension://` origin and a valid local token.
+- The local token lives in `~/.config/agy-gemini-web/token` with file mode `0600`.
+- HTTP API endpoints and `/mcp` require an `Authorization: Bearer <token>` header.
+- The extension does not bypass login gates or verification challenges. When Gemini requests authentication or human verification, the bridge returns `AUTH_REQUIRED` or `CHALLENGE_DETECTED`.
+
+## Prerequisites
+
+- Node.js 20 or newer
+- `pnpm`
+- Brave, Chrome, Edge, or another Chromium browser signed in to `https://gemini.google.com`
+
+## Installation and Build
+
+Run these commands from the repository root:
+
+```bash
+pnpm install
+pnpm build
+pnpm setup
+```
+
+`pnpm setup` creates `~/.config/agy-gemini-web/token` with mode `0600` and writes `local-config.json` into `packages/extension/public` and `packages/extension/dist`.
+
+## Load the Browser Extension
+
+1. Open `brave://extensions` or `chrome://extensions` in your browser.
+2. Enable **Developer mode**.
+3. Click **Load unpacked**.
+4. Select `packages/extension/dist` inside the repository.
+5. Open `https://gemini.google.com` and verify your Google account session is active.
+6. Click the extension icon to verify the status badge shows **Connected**.
+
+## Register the MCP Server in AGY
+
+Run this command to register the stdio MCP server in `agy`:
+
+```bash
+agy mcp add gemini-web node "$(pwd)/packages/backend/dist/mcp-stdio.js"
+```
+
+Verify the registration:
+
+```bash
+agy mcp list
+```
+
+## Available MCP Tools
+
+- `gemini_ask`: Send a prompt to Gemini Web and return the Markdown answer.
+- `gemini_new_chat`: Open a new chat session in Gemini Web.
+- `gemini_read_chat`: Read messages from an open Gemini chat as Markdown.
+- `gemini_stop`: Stop the active Gemini response generation.
+- `gemini_status`: Return hub status, open Gemini tabs, and recent hub logs.
+- `gemini_inspect_dom`: Inspect DOM selector matches and page auth state.
+
+## CLI Usage
+
+The backend package includes the `agy-gemini-web` CLI:
+
+```bash
+node packages/backend/dist/cli.js status
+node packages/backend/dist/cli.js ask "Summarize this topic." --new
+node packages/backend/dist/cli.js read --last 4
+node packages/backend/dist/cli.js inspect
+node packages/backend/dist/cli.js daemon stop
+```
+
+## Verification
+
+Run typechecks and tests across all packages:
+
+```bash
+pnpm typecheck
+pnpm test
+```

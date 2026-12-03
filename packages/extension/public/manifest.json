@@ -1,0 +1,33 @@
+{
+  "manifest_version": 3,
+  "name": "AGY Gemini Web Bridge",
+  "version": "0.1.0",
+  "description": "Connect Gemini web sessions to the local AGY bridge.",
+  "permissions": ["tabs", "storage", "alarms", "scripting"],
+  "host_permissions": ["https://gemini.google.com/*"],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://gemini.google.com/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "AGY Gemini Web Bridge",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "name": "agy-gemini-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "pnpm -r --workspace-concurrency=1 build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "setup": "node scripts/setup.mjs",
+    "daemon": "node packages/backend/dist/daemon.js",
+    "register-mcp": "agy mcp add gemini-web node \"$PWD/packages/backend/dist/mcp-stdio.js\""
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

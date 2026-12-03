@@ -1,0 +1,211 @@
+#!/usr/bin/env node
+import fs from "node:fs";
+import { ensureToken } from "./auth.js";
+import { loadRuntimeConfig } from "./config.js";
+import { HubCommandError } from "./executor.js";
+import { HubClient } from "./hub-client.js";
+
+function printUsage(): void {
+  const lines = [
+    "Usage: agy-gemini-web <command> [options]",
+    "",
+    "Commands:",
+    "  status                               Show hub and extension status",
+    "  ask <prompt> [options]               Send a prompt to Gemini Web",
+    "    --new                              Start a new Gemini chat",
+    "    --url <chatUrl>                    Target a specific chat URL",
+    "    --tab <tabId>                      Target a specific browser tab ID",
+    "    --timeout <seconds>                Set timeout in seconds (default: 180)",
+    "    --thoughts                         Include Gemini thoughts if available",
+    "  new-chat                             Start a new chat in Gemini Web",
+    "  read [--url <url>] [--last <n>]      Read messages from the active chat",
+    "  stop                                 Stop the active generation",
+    "  inspect                              Run DOM selector diagnostics",
+    "  token                                Print the local auth token path and value",
+    "  daemon <start|stop|status>           Manage the background hub daemon"
+  ];
+  process.stdout.write(`${lines.join("\n")}\n`);
+}
+
+function getOptionValue(args: string[], flag: string): string | undefined {
+  const idx = args.indexOf(flag);
+  if (idx === -1 || idx + 1 >= args.length) {
+    return undefined;
+  }
+  return args[idx + 1];
+}
+
+function collectPositionalArgs(args: string[], valueFlags: string[]): string[] {
+  const result: string[] = [];
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (!arg) {
+      continue;
+    }
+    if (valueFlags.includes(arg)) {
+      i += 1;
+      continue;
+    }
+    if (arg.startsWith("--")) {
+      continue;
+    }
+    result.push(arg);
+  }
+  return result;
+}
+
+async function handleDaemon(action: string | undefined): Promise<void> {
+  const config = loadRuntimeConfig();
+  const client = new HubClient({ config, autoStart: false });
+
+  if (action === "status") {
+    const health = await client.checkHealth(1500);
+    if (!health) {
+      process.stdout.write("Daemon status: stopped\n");
+      process.exitCode = 1;
+      return;
+    }
+    process.stdout.write(
+      `Daemon status: running (pid=${health.pid}, extensionConnected=${health.extensionConnected})\n`
+    );
+    return;
+  }
+
+  if (action === "start") {
+    const starter = new HubClient({ config, autoStart: true });
+    await starter.ensureDaemon();
+    const health = await starter.checkHealth(1500);
+    process.stdout.write(`Daemon started (pid=${health?.pid ?? "unknown"}).\n`);
+    return;
+  }
+
+  if (action === "stop") {
+    if (!fs.existsSync(config.pidPath)) {
+      process.stdout.write("No daemon PID file found.\n");
+      return;
+    }
+    const rawPid = fs.readFileSync(config.pidPath, "utf8").trim();
+    const pid = Number.parseInt(rawPid, 10);
+    if (!Number.isInteger(pid) || pid <= 0) {
+      process.stdout.write("Invalid daemon PID file.\n");
+      return;
+    }
+    try {
+      process.kill(pid, "SIGTERM");
+      process.stdout.write(`Sent SIGTERM to daemon pid ${pid}.\n`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      process.stdout.write(`Failed to stop daemon pid ${pid}: ${msg}\n`);
+    }
+    return;
+  }
+
+  printUsage();
+  process.exitCode = 1;
+}
+
+async function main(): Promise<void> {
+  const [, , command, ...rest] = process.argv;
+  if (!command || command === "--help" || command === "-h") {
+    printUsage();
+    return;
+  }
+
+  if (command === "token") {
+    const config = loadRuntimeConfig();
+    const token = ensureToken(config.tokenPath);
+    process.stdout.write(`Token file: ${config.tokenPath}\nToken: ${token}\n`);
+    return;
+  }
+
+  if (command === "daemon") {
+    await handleDaemon(rest[0]);
+    return;
+  }
+
+  const client = new HubClient({ autoStart: true });
+
+  if (command === "status") {
+    const status = await client.status();
+    process.stdout.write(`${JSON.stringify(status, null, 2)}\n`);
+    return;
+  }
+
+  if (command === "ask") {
+    const newChat = rest.includes("--new");
+    const includeThoughts = rest.includes("--thoughts");
+    const chatUrl = getOptionValue(rest, "--url");
+    const tabRaw = getOptionValue(rest, "--tab");
+    const timeoutRaw = getOptionValue(rest, "--timeout");
+    const positional = collectPositionalArgs(rest, ["--url", "--tab", "--timeout"]);
+    const prompt = positional.join(" ").trim();
+
+    if (!prompt) {
+      process.stderr.write("Error: Provide a non-empty prompt.\n");
+      process.exitCode = 1;
+      return;
+    }
+
+    const result = await client.ask({
+      prompt,
+      newChat,
+      chatUrl,
+      tabId: tabRaw ? Number.parseInt(tabRaw, 10) : undefined,
+      timeoutMs: timeoutRaw ? Number.parseInt(timeoutRaw, 10) * 1000 : undefined,
+      includeThoughts
+    });
+
+    if (includeThoughts && result.thoughts) {
+      process.stdout.write(`## Thoughts\n\n${result.thoughts}\n\n## Answer\n\n`);
+    }
+    process.stdout.write(`${result.answer}\n\n---\nChat URL: ${result.chatUrl}\nTab ID: ${result.tabId}\nDuration: ${result.durationMs} ms\n`);
+    return;
+  }
+
+  if (command === "new-chat") {
+    const result = await client.newChat({});
+    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    return;
+  }
+
+  if (command === "read") {
+    const chatUrl = getOptionValue(rest, "--url");
+    const lastRaw = getOptionValue(rest, "--last");
+    const tabRaw = getOptionValue(rest, "--tab");
+    const result = await client.readChat({
+      chatUrl,
+      tabId: tabRaw ? Number.parseInt(tabRaw, 10) : undefined,
+      lastN: lastRaw ? Number.parseInt(lastRaw, 10) : undefined
+    });
+    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    return;
+  }
+
+  if (command === "stop") {
+    const result = await client.stop({});
+    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    return;
+  }
+
+  if (command === "inspect") {
+    const result = await client.inspectDom({});
+    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    return;
+  }
+
+  printUsage();
+  process.exitCode = 1;
+}
+
+main().catch((err) => {
+  if (err instanceof HubCommandError) {
+    process.stderr.write(`Error [${err.code}]: ${err.message}\n`);
+    if (err.partialText) {
+      process.stderr.write(`Partial text:\n${err.partialText}\n`);
+    }
+  } else {
+    const msg = err instanceof Error ? err.message : String(err);
+    process.stderr.write(`Error: ${msg}\n`);
+  }
+  process.exit(1);
+});

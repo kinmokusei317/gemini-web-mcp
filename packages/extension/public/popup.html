@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AGY Gemini Web Bridge</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <main class="container">
+      <header class="header">
+        <div>
+          <h1>AGY Gemini Bridge</h1>
+          <p class="subtitle">Local MCP bridge for gemini.google.com</p>
+        </div>
+        <span id="statusBadge" class="badge badge-disconnected">Disconnected</span>
+      </header>
+
+      <section class="stats">
+        <div class="stat-item">
+          <span class="stat-label">Gemini Tabs</span>
+          <strong id="tabCount">0</strong>
+        </div>
+        <div class="stat-item">
+          <span class="stat-label">Client ID</span>
+          <strong id="clientId">-</strong>
+        </div>
+      </section>
+
+      <p id="statusDetail" class="detail"></p>
+
+      <section class="card">
+        <label class="field">
+          <span>Bridge WebSocket URL</span>
+          <input id="bridgeUrl" type="text" placeholder="ws://127.0.0.1:43123/ws" />
+        </label>
+
+        <label class="field">
+          <span>Auth Token</span>
+          <div class="token-row">
+            <input id="token" type="password" placeholder="Paste token from ~/.config/agy-gemini-web/token" />
+            <button id="toggleToken" type="button" class="btn-secondary">Show</button>
+          </div>
+        </label>
+
+        <div class="actions">
+          <button id="saveBtn" type="button" class="btn-primary">Save &amp; Reconnect</button>
+          <button id="openGeminiBtn" type="button" class="btn-secondary">Open Gemini</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="section-head">
+          <h2>DOM Diagnostics</h2>
+          <button id="inspectBtn" type="button" class="btn-secondary">Run Diagnostics</button>
+        </div>
+        <pre id="inspectOutput" class="output">Click Run Diagnostics to probe the active Gemini tab.</pre>
+      </section>
+
+      <section class="card">
+        <div class="section-head">
+          <h2>Recent Activity</h2>
+        </div>
+        <ul id="activityLog" class="logs"></ul>
+      </section>
+    </main>
+    <script src="popup.js"></script>
+  </body>
+</html>

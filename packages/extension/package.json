@@ -1,0 +1,21 @@
+{
+  "name": "@agy-gemini-web/extension",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@agy-gemini-web/protocol": "workspace:*",
+    "@types/chrome": "^0.3.9",
+    "@types/jsdom": "^30.0.0",
+    "@types/node": "^22.15.0",
+    "esbuild": "^0.28.0",
+    "jsdom": "^31.0.1",
+    "typescript": "^5.8.2",
+    "vitest": "^5.1.2"
+  }
+}

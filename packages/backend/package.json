@@ -1,0 +1,28 @@
+{
+  "name": "@agy-gemini-web/backend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "agy-gemini-web": "./dist/cli.js",
+    "agy-gemini-web-daemon": "./dist/daemon.js",
+    "agy-gemini-web-mcp": "./dist/mcp-stdio.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "tsc -p tsconfig.json && vitest run"
+  },
+  "dependencies": {
+    "@agy-gemini-web/protocol": "workspace:*",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "ws": "^8.18.0",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "@types/ws": "^8.18.0",
+    "typescript": "^5.8.2",
+    "vitest": "^5.1.2"
+  }
+}
