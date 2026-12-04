@@ -196,3 +196,32 @@ button {
   flex-direction: column;
   gap: 3px;
 }
+
+.footer {
+  display: flex;
+  justify-content: center;
+  padding-top: 2px;
+}
+
+.bmc-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border-radius: 8px;
+  background: #ffdd00;
+  color: #000000;
+  font-size: 12px;
+  font-weight: 700;
+  text-decoration: none;
+  transition: opacity 0.15s ease;
+}
+
+.bmc-button:hover {
+  opacity: 0.85;
+}
+
+.bmc-icon {
+  font-size: 14px;
+  line-height: 1;
+}

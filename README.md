@@ -114,3 +114,7 @@ Run typechecks and tests across all packages:
 pnpm typecheck
 pnpm test
 ```
+
+---
+
+<a href="https://www.buymeacoffee.com/lungo" target="_blank"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me A Coffee" height="50"></a>
