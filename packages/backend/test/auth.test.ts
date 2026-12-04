@@ -13,7 +13,7 @@ import {
 const tempDirs: string[] = [];
 
 function createTempDir(): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agy-gemini-auth-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gemini-web-mcp-auth-"));
   tempDirs.push(dir);
   return dir;
 }

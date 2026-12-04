@@ -1,5 +1,5 @@
 {
-  "name": "@agy-gemini-web/protocol",
+  "name": "@gemini-web-mcp/protocol",
   "version": "0.1.0",
   "private": true,
   "type": "module",

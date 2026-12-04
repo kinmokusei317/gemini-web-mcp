@@ -7,7 +7,7 @@ import { HubClient } from "./hub-client.js";
 
 function printUsage(): void {
   const lines = [
-    "Usage: agy-gemini-web <command> [options]",
+    "Usage: gemini-web-mcp <command> [options]",
     "",
     "Commands:",
     "  status                               Show hub and extension status",

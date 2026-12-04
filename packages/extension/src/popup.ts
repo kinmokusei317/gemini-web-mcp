@@ -1,4 +1,4 @@
-import type { DomInspectionResult } from "@agy-gemini-web/protocol";
+import type { DomInspectionResult } from "@gemini-web-mcp/protocol";
 import type { PopupRequest, PopupResponse, PopupState } from "./types.js";
 
 const statusBadge = document.getElementById("statusBadge") as HTMLSpanElement;

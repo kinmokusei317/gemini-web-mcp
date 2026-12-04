@@ -35,7 +35,7 @@ function writeLocalConfig(targetPath, config) {
 
 function main() {
   const configDir =
-    process.env.GEMINI_WEB_CONFIG_DIR ?? path.join(os.homedir(), ".config", "agy-gemini-web");
+    process.env.GEMINI_WEB_CONFIG_DIR ?? path.join(os.homedir(), ".config", "gemini-web-mcp");
   const tokenPath = path.join(configDir, "token");
   const port = process.env.GEMINI_WEB_PORT ?? "43123";
   const bridgeUrl = `ws://127.0.0.1:${port}/ws`;
@@ -55,7 +55,7 @@ function main() {
   const masked = `${token.slice(0, 6)}...${token.slice(-4)}`;
   process.stdout.write(
     [
-      "AGY Gemini Web setup complete.",
+      "Gemini Web MCP setup complete.",
       `- Token file (mode 0600): ${tokenPath} (${masked})`,
       `- Extension config written: ${publicConfigPath}`,
       fs.existsSync(distDir) ? `- Extension dist config updated: ${distConfigPath}` : "- Run pnpm build to copy config into packages/extension/dist.",

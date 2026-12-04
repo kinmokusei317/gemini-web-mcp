@@ -7,7 +7,7 @@ import type {
   SelectorConfig,
   SelectorDiagnostic,
   ToolbarButtonInfo
-} from "@agy-gemini-web/protocol";
+} from "@gemini-web-mcp/protocol";
 import { domToMarkdown } from "./markdown.js";
 import {
   findModelPickerButton,

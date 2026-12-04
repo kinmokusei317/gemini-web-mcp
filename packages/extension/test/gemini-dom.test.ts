@@ -1,4 +1,4 @@
-import { DEFAULT_SELECTORS } from "@agy-gemini-web/protocol";
+import { DEFAULT_SELECTORS } from "@gemini-web-mcp/protocol";
 import { JSDOM } from "jsdom";
 import { describe, expect, it } from "vitest";
 import {

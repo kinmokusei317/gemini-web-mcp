@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "AGY Gemini Web Bridge",
+  "name": "Gemini Web MCP",
   "version": "0.1.0",
-  "description": "Connect Gemini web sessions to the local AGY bridge.",
+  "description": "Connect Gemini web sessions to the local Gemini Web MCP bridge.",
   "permissions": ["tabs", "storage", "alarms", "scripting"],
   "host_permissions": ["https://gemini.google.com/*"],
   "background": {
@@ -18,7 +18,7 @@
   ],
   "action": {
     "default_popup": "popup.html",
-    "default_title": "AGY Gemini Web Bridge",
+    "default_title": "Gemini Web MCP",
     "default_icon": {
       "16": "icons/icon16.png",
       "48": "icons/icon48.png",

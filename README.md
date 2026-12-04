@@ -1,6 +1,6 @@
-# AGY Gemini Web Bridge
+# Gemini Web MCP
 
-This project connects `agy` to Gemini Web (`https://gemini.google.com`) through a local hub daemon and a Chromium Manifest V3 extension.
+This project connects MCP clients to Gemini Web (`https://gemini.google.com`) through a local hub daemon and a Chromium Manifest V3 extension.
 
 ## Architecture
 
@@ -12,17 +12,17 @@ The workspace contains three packages:
 
 Data flows in this sequence:
 
-1. `agy` starts `packages/backend/dist/mcp-stdio.js` over stdio.
+1. Your MCP client starts `packages/backend/dist/mcp-stdio.js` over stdio.
 2. The MCP stdio adapter connects to the local hub daemon on `127.0.0.1:43123` and starts the daemon when no daemon runs.
 3. The browser extension maintains an authenticated WebSocket connection to `ws://127.0.0.1:43123/ws`.
 4. The hub serializes write commands and forwards them to the active Gemini tab through the extension content script.
-5. The content script converts the Gemini reply DOM to Markdown and returns the result through the hub to `agy`.
+5. The content script converts the Gemini reply DOM to Markdown and returns the result through the hub to the MCP client.
 
 ## Security Boundaries
 
 - The hub binds only to `127.0.0.1`.
 - WebSocket upgrades require a `chrome-extension://` or `moz-extension://` origin and a valid local token.
-- The local token lives in `~/.config/agy-gemini-web/token` with file mode `0600`.
+- The local token lives in `~/.config/gemini-web-mcp/token` with file mode `0600`.
 - HTTP API endpoints and `/mcp` require an `Authorization: Bearer <token>` header.
 - The extension does not bypass login gates or verification challenges. When Gemini requests authentication or human verification, the bridge returns `AUTH_REQUIRED` or `CHALLENGE_DETECTED`.
 - When Gemini does not start a new turn after submission, the bridge returns `SUBMIT_FAILED`. When Gemini shows an internal error reply, the bridge returns `GEMINI_ERROR`.
@@ -43,7 +43,7 @@ pnpm build
 pnpm setup
 ```
 
-`pnpm setup` creates `~/.config/agy-gemini-web/token` with mode `0600` and writes `local-config.json` into `packages/extension/public` and `packages/extension/dist`.
+`pnpm setup` creates `~/.config/gemini-web-mcp/token` with mode `0600` and writes `local-config.json` into `packages/extension/public` and `packages/extension/dist`.
 
 ## Load the Browser Extension
 
@@ -54,7 +54,7 @@ pnpm setup
 5. Open `https://gemini.google.com` and verify your Google account session is active.
 6. Click the extension icon to verify the status badge shows **Connected**.
 
-## Register the MCP Server in AGY
+## Register the MCP Server
 
 Run this command to register the stdio MCP server in `agy`:
 
@@ -92,7 +92,7 @@ Gemini Web can expose an embedded `사고 수준` (thinking level) section insid
 
 ## CLI Usage
 
-The backend package includes the `agy-gemini-web` CLI:
+The backend package includes the `gemini-web-mcp` CLI:
 
 ```bash
 node packages/backend/dist/cli.js status

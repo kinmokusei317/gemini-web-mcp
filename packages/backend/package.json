@@ -1,12 +1,12 @@
 {
-  "name": "@agy-gemini-web/backend",
+  "name": "@gemini-web-mcp/backend",
   "version": "0.1.0",
   "private": true,
   "type": "module",
   "bin": {
-    "agy-gemini-web": "./dist/cli.js",
-    "agy-gemini-web-daemon": "./dist/daemon.js",
-    "agy-gemini-web-mcp": "./dist/mcp-stdio.js"
+    "gemini-web-mcp": "./dist/cli.js",
+    "gemini-web-mcp-daemon": "./dist/daemon.js",
+    "gemini-web-mcp-stdio": "./dist/mcp-stdio.js"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
@@ -14,7 +14,7 @@
     "test": "tsc -p tsconfig.json && vitest run"
   },
   "dependencies": {
-    "@agy-gemini-web/protocol": "workspace:*",
+    "@gemini-web-mcp/protocol": "workspace:*",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "ws": "^8.18.0",
     "zod": "^4.0.0"

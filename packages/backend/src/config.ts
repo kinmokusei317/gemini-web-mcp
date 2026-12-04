@@ -40,7 +40,7 @@ export function loadRuntimeConfig(overrides?: Partial<RuntimeConfig>): RuntimeCo
   const configDir =
     overrides?.configDir ??
     process.env.GEMINI_WEB_CONFIG_DIR ??
-    path.join(os.homedir(), ".config", "agy-gemini-web");
+    path.join(os.homedir(), ".config", "gemini-web-mcp");
 
   const defaultModel =
     overrides?.defaultModel ??

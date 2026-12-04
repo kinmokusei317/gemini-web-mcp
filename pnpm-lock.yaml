@@ -10,7 +10,7 @@ importers:
 
   packages/backend:
     dependencies:
-      '@agy-gemini-web/protocol':
+      '@gemini-web-mcp/protocol':
         specifier: workspace:*
         version: link:../protocol
       '@modelcontextprotocol/sdk':
@@ -38,7 +38,7 @@ importers:
 
   packages/extension:
     devDependencies:
-      '@agy-gemini-web/protocol':
+      '@gemini-web-mcp/protocol':
         specifier: workspace:*
         version: link:../protocol
       '@types/chrome':

@@ -2,7 +2,7 @@ import type {
   GeminiModelOption,
   SelectorConfig,
   ThinkingLevelOption
-} from "@agy-gemini-web/protocol";
+} from "@gemini-web-mcp/protocol";
 import { findFirst, isVisible, querySelectorAllDeep } from "./query.js";
 
 type WindowWithConstructors = Window & typeof globalThis;

@@ -1,6 +1,6 @@
-# AGY Gemini Web Bridge
+# Gemini Web MCP
 
-`agy`에서 브라우저에 로그인된 Gemini 웹(`https://gemini.google.com`)에 직접 질문을 보내고 Markdown 답변을 받아오는 로컬 브리지 프로젝트입니다.
+MCP 클라이언트(`agy`, Claude Code, Codex 등)에서 브라우저에 로그인된 Gemini 웹(`https://gemini.google.com`)에 직접 질문을 보내고 Markdown 답변을 받아오는 로컬 브리지 프로젝트입니다.
 
 ## 구성 요소
 
@@ -12,7 +12,7 @@
 
 동작 흐름:
 
-1. `agy`가 `packages/backend/dist/mcp-stdio.js`를 stdio MCP 서버로 실행합니다.
+1. MCP 클라이언트가 `packages/backend/dist/mcp-stdio.js`를 stdio MCP 서버로 실행합니다.
 2. MCP 어댑터는 로컬 Hub 데몬(`127.0.0.1:43123`)에 연결하며, 실행 중이 아니면 백그라운드로 자동 시작합니다.
 3. 브라우저 확장은 `ws://127.0.0.1:43123/ws`로 인증된 WebSocket 연결을 유지합니다.
 4. Hub는 변경 명령(`ask`, `new_chat`, `stop`)을 FIFO 큐로 직렬화하여 확장의 Gemini 탭으로 전달합니다.
@@ -22,7 +22,7 @@
 
 - Hub는 `127.0.0.1` 루프백 인터페이스에만 바인딩됩니다.
 - WebSocket 업그레이드는 `chrome-extension://` 또는 `moz-extension://` Origin과 로컬 인증 토큰을 검증합니다.
-- 인증 토큰은 `~/.config/agy-gemini-web/token`에 `0600` 권한으로 저장되며 git에 포함되지 않습니다.
+- 인증 토큰은 `~/.config/gemini-web-mcp/token`에 `0600` 권한으로 저장되며 git에 포함되지 않습니다.
 - 로그인 페이지(`AUTH_REQUIRED`)나 CAPTCHA/보안 확인(`CHALLENGE_DETECTED`)이 감지되면 우회를 시도하지 않고 구조화된 오류를 반환합니다.
 - 제출 후 새 턴이 시작되지 않으면 `SUBMIT_FAILED`를, Gemini 웹이 내부 오류 응답을 출력하면 `GEMINI_ERROR`를 반환합니다.
 
@@ -35,7 +35,7 @@ pnpm build
 pnpm setup
 ```
 
-`pnpm setup`은 `~/.config/agy-gemini-web/token` 파일을 생성하고, 확장에서 바로 읽을 수 있도록 `packages/extension/dist/local-config.json`을 생성합니다.
+`pnpm setup`은 `~/.config/gemini-web-mcp/token` 파일을 생성하고, 확장에서 바로 읽을 수 있도록 `packages/extension/dist/local-config.json`을 생성합니다.
 
 ## Aside / Brave / Chrome 확장 설치 방법
 
@@ -45,9 +45,9 @@ pnpm setup
 4. 저장소 안의 `packages/extension/dist` 폴더를 선택합니다.
 5. 브라우저에서 `https://gemini.google.com`을 열어 Google 계정이 로그인되어 있는지 확인합니다.
 6. 확장 팝업 아이콘을 눌러 상태 배지가 **Connected**로 표시되는지 확인합니다.
-   - 만약 토큰이 수동 입력 상태로 보이면 `~/.config/agy-gemini-web/token` 값을 복사해 팝업의 `Auth Token` 칸에 붙여넣고 `Save & Reconnect`를 누르세요.
+   - 만약 토큰이 수동 입력 상태로 보이면 `~/.config/gemini-web-mcp/token` 값을 복사해 팝업의 `Auth Token` 칸에 붙여넣고 `Save & Reconnect`를 누르세요.
 
-## agy MCP 등록
+## MCP 등록 (agy 예시)
 
 ```bash
 agy mcp add gemini-web node "$(pwd)/packages/backend/dist/mcp-stdio.js"

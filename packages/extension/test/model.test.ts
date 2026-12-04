@@ -1,4 +1,4 @@
-import { DEFAULT_SELECTORS } from "@agy-gemini-web/protocol";
+import { DEFAULT_SELECTORS } from "@gemini-web-mcp/protocol";
 import { JSDOM } from "jsdom";
 import { describe, expect, it } from "vitest";
 import {
@@ -132,7 +132,7 @@ describe("Gemini Web model and thinking-level selection", () => {
     expect(doc.querySelector(".mat-mdc-menu-panel")).toBeNull();
   });
 
-  it("matches English aliases, agy model strings, and Korean labels", async () => {
+  it("matches English aliases, Gemini model strings, and Korean labels", async () => {
     const dom = setupIntegratedModeDom();
     const doc = dom.window.document;
     const win = dom.window as unknown as Window;

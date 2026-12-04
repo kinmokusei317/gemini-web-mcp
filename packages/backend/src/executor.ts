@@ -16,7 +16,7 @@ import type {
   SelectModelResult,
   StopPayload,
   StopResult
-} from "@agy-gemini-web/protocol";
+} from "@gemini-web-mcp/protocol";
 
 /**
  * Error thrown by the hub or hub client with a structured bridge error code.

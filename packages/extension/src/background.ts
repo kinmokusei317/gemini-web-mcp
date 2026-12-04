@@ -12,7 +12,7 @@ import type {
   SelectModelPayload,
   SelectorConfig,
   StopPayload
-} from "@agy-gemini-web/protocol";
+} from "@gemini-web-mcp/protocol";
 import type {
   AskContentData,
   ConnectionState,
@@ -33,7 +33,7 @@ import type {
 const DEFAULT_BRIDGE_URL = "ws://127.0.0.1:43123/ws";
 const GEMINI_APP_URL = "https://gemini.google.com/app";
 const GEMINI_MATCH_PATTERN = "https://gemini.google.com/*";
-const KEEPALIVE_ALARM = "agy-gemini-keepalive";
+const KEEPALIVE_ALARM = "gemini-web-mcp-keepalive";
 const MAX_LOGS = 40;
 
 interface StoredSettings {
@@ -891,7 +891,7 @@ async function connectToHub(forceReconnect = false): Promise<void> {
         connectionState = "connected";
         statusMessage = `Connected to hub v${msg.serverVersion}.`;
         reconnectAttempt = 0;
-        addLog("Connected to local AGY hub.");
+        addLog("Connected to local hub.");
         return;
 
       case "ping":

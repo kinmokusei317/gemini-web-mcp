@@ -27,7 +27,7 @@ import type {
   SelectModelResult,
   StopPayload,
   StopResult
-} from "@agy-gemini-web/protocol";
+} from "@gemini-web-mcp/protocol";
 import { WebSocket, WebSocketServer } from "ws";
 import {
   ensureToken,

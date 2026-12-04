@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import fs from "node:fs";
 import path from "node:path";
-import type { LogEntry } from "@agy-gemini-web/protocol";
+import type { LogEntry } from "@gemini-web-mcp/protocol";
 import { loadRuntimeConfig } from "./config.js";
 import { HubServer } from "./hub.js";
 

@@ -7,7 +7,7 @@ import type {
   CommandMessage,
   ExtensionToHubMessage,
   HubToExtensionMessage
-} from "@agy-gemini-web/protocol";
+} from "@gemini-web-mcp/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import { WebSocket } from "ws";
 import { loadRuntimeConfig } from "../src/config.js";
@@ -18,7 +18,7 @@ const sockets: WebSocket[] = [];
 const tempDirs: string[] = [];
 
 function createTempDir(): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agy-gemini-hub-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gemini-web-mcp-hub-"));
   tempDirs.push(dir);
   return dir;
 }

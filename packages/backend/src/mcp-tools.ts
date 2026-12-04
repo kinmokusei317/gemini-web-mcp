@@ -1,7 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { APP_VERSION } from "./config.js";
-import type { HubStatus } from "@agy-gemini-web/protocol";
+import type { HubStatus } from "@gemini-web-mcp/protocol";
 import { HubCommandError, type GeminiExecutor } from "./executor.js";
 
 function formatToolError(err: unknown): {
@@ -11,7 +11,7 @@ function formatToolError(err: unknown): {
   if (err instanceof HubCommandError) {
     const hints: Record<string, string> = {
       EXTENSION_DISCONNECTED:
-        "Open Brave or Chrome, verify the AGY Gemini Web extension is active, and open https://gemini.google.com.",
+        "Open Brave or Chrome, check that the Gemini Web MCP extension is active, and open https://gemini.google.com.",
       AUTH_REQUIRED:
         "Open https://gemini.google.com in your browser and sign in to your Google account.",
       CHALLENGE_DETECTED:
@@ -27,7 +27,7 @@ function formatToolError(err: unknown): {
       TIMEOUT: "Wait or increase timeoutSeconds, or run gemini_read_chat to read partial output.",
       CANCELLED: "The caller cancelled the request.",
       TAB_ERROR: "Open https://gemini.google.com in a browser tab and retry.",
-      INTERNAL_ERROR: "Check the daemon logs in ~/.config/agy-gemini-web/daemon.log."
+      INTERNAL_ERROR: "Check the daemon logs in ~/.config/gemini-web-mcp/daemon.log."
     };
 
     const parts = [
@@ -372,7 +372,7 @@ export function registerGeminiTools(server: McpServer, executor: GeminiExecutor)
  */
 export function createGeminiMcpServer(executor: GeminiExecutor): McpServer {
   const server = new McpServer({
-    name: "agy-gemini-web",
+    name: "gemini-web-mcp",
     version: APP_VERSION
   });
   registerGeminiTools(server, executor);

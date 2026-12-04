@@ -18,7 +18,7 @@ import type {
   SelectModelResult,
   StopPayload,
   StopResult
-} from "@agy-gemini-web/protocol";
+} from "@gemini-web-mcp/protocol";
 import { ensureToken } from "./auth.js";
 import { loadRuntimeConfig, type RuntimeConfig } from "./config.js";
 import { HubCommandError, type GeminiExecutor } from "./executor.js";

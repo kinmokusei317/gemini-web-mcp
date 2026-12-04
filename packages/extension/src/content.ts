@@ -1,4 +1,4 @@
-import { mergeSelectors } from "@agy-gemini-web/protocol";
+import { mergeSelectors } from "@gemini-web-mcp/protocol";
 import {
   GeminiDomError,
   askGemini,
@@ -9,10 +9,10 @@ import {
   selectModelInDom,
   stopGeneration
 } from "./dom/gemini.js";
-import type { BridgeError } from "@agy-gemini-web/protocol";
+import type { BridgeError } from "@gemini-web-mcp/protocol";
 import type { ContentRequest, ContentResponse } from "./types.js";
 
-const globalWithFlag = window as Window & { __agyGeminiBridgeToken?: string };
+const globalWithFlag = window as Window & { __geminiWebMcpBridgeToken?: string };
 const activeControllers = new Map<string, AbortController>();
 
 function toBridgeError(err: unknown): BridgeError {
@@ -152,10 +152,10 @@ async function handleContentRequest(message: ContentRequest): Promise<ContentRes
 // old content script alive with an invalid runtime. The background page then injects
 // this file again. Only the newest copy answers messages.
 const instanceToken = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-globalWithFlag.__agyGeminiBridgeToken = instanceToken;
+globalWithFlag.__geminiWebMcpBridgeToken = instanceToken;
 
 chrome.runtime.onMessage.addListener((rawMessage: unknown, _sender, sendResponse) => {
-  if (globalWithFlag.__agyGeminiBridgeToken !== instanceToken) {
+  if (globalWithFlag.__geminiWebMcpBridgeToken !== instanceToken) {
     return false;
   }
   const msg = rawMessage as ContentRequest | undefined;

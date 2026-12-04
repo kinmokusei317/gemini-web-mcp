@@ -8,7 +8,7 @@ import type {
   CommandMessage,
   ExtensionToHubMessage,
   HubToExtensionMessage
-} from "@agy-gemini-web/protocol";
+} from "@gemini-web-mcp/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import { WebSocket } from "ws";
 import { loadRuntimeConfig } from "../src/config.js";
@@ -30,7 +30,7 @@ afterEach(async () => {
 
 describe("mcp-stdio transport integration", () => {
   it("lists all 6 Gemini tools and executes gemini_ask cleanly over stdio", async () => {
-    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "agy-gemini-stdio-"));
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "gemini-web-mcp-stdio-"));
     const config = loadRuntimeConfig({ port: 0, configDir: tempDir });
     const hub = new HubServer({ config });
     await hub.start();
@@ -205,11 +205,11 @@ describe("mcp-stdio transport integration", () => {
 
     const askResult = await client.callTool({
       name: "gemini_ask",
-      arguments: { prompt: "Ping from agy", model: "pro", thinkingLevel: "high" }
+      arguments: { prompt: "Ping from MCP client", model: "pro", thinkingLevel: "high" }
     });
     expect(askResult.isError).not.toBe(true);
     const askText = (askResult.content as Array<{ type: string; text: string }>)[0]?.text ?? "";
-    expect(askText).toContain("Stdio answer for: Ping from agy");
+    expect(askText).toContain("Stdio answer for: Ping from MCP client");
     expect(askText).toContain("Model: pro");
     expect(askText).toContain("Thinking Level: high (applied=true)");
     expect(askText).toContain("https://gemini.google.com/app/stdio-chat");

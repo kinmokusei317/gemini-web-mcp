@@ -7,7 +7,7 @@ import type {
   ProgressStage,
   SelectorConfig,
   ThinkingLevelOption
-} from "@agy-gemini-web/protocol";
+} from "@gemini-web-mcp/protocol";
 
 export type ConnectionState = "connected" | "connecting" | "disconnected" | "missing_token";
 
