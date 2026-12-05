@@ -14,6 +14,10 @@ export type BridgeErrorCode =
   | "TIMEOUT"
   | "CANCELLED"
   | "TAB_ERROR"
+  | "TASK_UNSUPPORTED"
+  | "TASK_AMBIGUOUS"
+  | "TASK_REF_INVALID"
+  | "TASK_MODE_ACTIVE"
   | "INTERNAL_ERROR";
 
 /**
@@ -127,7 +131,10 @@ export type CommandAction =
   | "list_tabs"
   | "inspect_dom"
   | "list_models"
-  | "select_model";
+  | "select_model"
+  | "task_start"
+  | "task_status"
+  | "task_result";
 
 export interface AskPayload {
   prompt: string;
@@ -249,6 +256,75 @@ export interface SelectModelResult {
   note?: string;
 }
 
+export type GeminiTaskState =
+  | "queued"
+  | "running"
+  | "completed"
+  | "needs_confirmation"
+  | "failed"
+  | "unknown"
+  | "unavailable";
+
+export type GeminiTaskEvidenceSource =
+  | "public_documented_label"
+  | "operator_observed_signed_out"
+  | "synthetic_unvalidated"
+  | "bridge_inferred";
+
+export interface GeminiTaskEvidence {
+  kind: string;
+  scope: string;
+  source: GeminiTaskEvidenceSource;
+  detail: string;
+  state?: GeminiTaskState;
+  label?: string;
+}
+
+export type GeminiTaskSubmission = "acknowledged" | "ambiguous" | "not_submitted";
+
+export interface TaskStartPayload {
+  prompt: string;
+  timeoutMs?: number;
+  focusTab?: boolean;
+}
+
+export interface TaskStartResult {
+  submission: GeminiTaskSubmission;
+  state: GeminiTaskState;
+  taskRef?: string;
+  threadId?: string;
+  url: string;
+  tabId: number;
+  durationMs: number;
+  evidence: GeminiTaskEvidence[];
+  manualCheck?: string;
+}
+
+export interface TaskStatusPayload {
+  taskRef: string;
+  tabId?: number;
+  timeoutMs?: number;
+  openMissingTab?: boolean;
+}
+
+export interface TaskStatusResult {
+  taskRef: string;
+  threadId: string;
+  state: GeminiTaskState;
+  url: string;
+  tabId: number;
+  evidence: GeminiTaskEvidence[];
+  statusLabel?: string;
+  diagnostic?: string;
+}
+
+export type TaskResultPayload = TaskStatusPayload;
+
+export interface TaskResultResult extends TaskStatusResult {
+  resultStatus: "returned" | "withheld_not_complete" | "unavailable";
+  result?: string;
+}
+
 export interface CommandPayloadMap {
   ask: AskPayload;
   new_chat: NewChatPayload;
@@ -258,6 +334,9 @@ export interface CommandPayloadMap {
   inspect_dom: InspectDomPayload;
   list_models: ListModelsPayload;
   select_model: SelectModelPayload;
+  task_start: TaskStartPayload;
+  task_status: TaskStatusPayload;
+  task_result: TaskResultPayload;
 }
 
 export interface CommandResultMap {
@@ -269,6 +348,9 @@ export interface CommandResultMap {
   inspect_dom: InspectDomCommandResult;
   list_models: ListModelsResult;
   select_model: SelectModelResult;
+  task_start: TaskStartResult;
+  task_status: TaskStatusResult;
+  task_result: TaskResultResult;
 }
 
 export type ProgressStage =

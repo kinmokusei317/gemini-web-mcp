@@ -18,6 +18,7 @@ import {
   type SelectModelDomResult
 } from "./model.js";
 import { findAll, findFirst, isVisible, querySelectorAllDeep } from "./query.js";
+import { detectGeminiInputMode } from "./task-mode.js";
 
 /**
  * Typed error raised by Gemini DOM automation helpers.
@@ -462,7 +463,7 @@ function triggerEnterSubmit(inputEl: Element, win: Window): void {
   inputEl.dispatchEvent(new KeyboardEvt("keyup", init));
 }
 
-async function waitForCondition<T>(
+export async function waitForCondition<T>(
   doc: Document,
   win: Window,
   check: () => T | null,
@@ -744,6 +745,24 @@ function readActiveModeLabel(doc: Document, win: Window, selectors: SelectorConf
   return label || undefined;
 }
 
+function assertChatInputMode(doc: Document, win: Window): void {
+  const mode = detectGeminiInputMode(doc, win);
+  if (mode.mode === "task") {
+    throw new GeminiDomError(
+      "TASK_MODE_ACTIVE",
+      "Gemini is positively in Task mode. Refusing to submit a Chat prompt into the task composer.",
+      { details: { reason: mode.reason } }
+    );
+  }
+  if (mode.mode === "ambiguous") {
+    throw new GeminiDomError(
+      "TASK_AMBIGUOUS",
+      "Gemini Chat/Task mode evidence is ambiguous. Refusing to submit a Chat prompt.",
+      { details: { reason: mode.reason } }
+    );
+  }
+}
+
 /**
  * Submit a prompt to Gemini Web and wait for the streamed response to finish.
  */
@@ -794,6 +813,8 @@ export async function askGemini(
       "Could not find the Gemini prompt input element."
     );
   }
+
+  assertChatInputMode(doc, win);
 
   await waitForChatHistory(doc, win, selectors, historyWaitTimeoutMs, options.signal);
 
@@ -874,6 +895,8 @@ export async function askGemini(
     throw new GeminiDomError("CANCELLED", "Request cancelled before sending prompt.");
   }
 
+  assertChatInputMode(doc, win);
+
   /**
    * Return the user query of the new turn, true when the turn started without a
    * detectable user query element, or null when Gemini did not accept the prompt yet.
@@ -917,6 +940,7 @@ export async function askGemini(
 
   let submitted = false;
   if (sendBtn) {
+    assertChatInputMode(doc, win);
     submitAttempts.push(`click:${sendBtn.getAttribute("aria-label") ?? sendBtn.tagName.toLowerCase()}`);
     (sendBtn as HTMLElement).click();
     submitted = await tryVerify(submitVerifyTimeoutMs);
@@ -924,6 +948,7 @@ export async function askGemini(
   if (!submitted && !options.signal?.aborted) {
     const stillHasText = normalizeForMatch(getPromptInputText(activeInputEl)).length > 0;
     if (stillHasText) {
+      assertChatInputMode(doc, win);
       submitAttempts.push("enter");
       triggerEnterSubmit(activeInputEl, win);
       submitted = await tryVerify(submitVerifyTimeoutMs);

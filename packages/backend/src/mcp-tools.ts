@@ -27,6 +27,14 @@ function formatToolError(err: unknown): {
       TIMEOUT: "Wait or increase timeoutSeconds, or run gemini_read_chat to read partial output.",
       CANCELLED: "The caller cancelled the request.",
       TAB_ERROR: "Open https://gemini.google.com in a browser tab and retry.",
+      TASK_UNSUPPORTED:
+        "Gemini Task mode or its conservative Submit control was not positively recognized. No automatic retry is safe; inspect the controlled tab manually.",
+      TASK_AMBIGUOUS:
+        "Task UI evidence was ambiguous. Do not retry automatically; inspect Gemini in the browser before deciding whether a task was already submitted.",
+      TASK_REF_INVALID:
+        "Pass the exact taskRef URL returned by gemini_task_start, including the correct /u/<account> prefix when present.",
+      TASK_MODE_ACTIVE:
+        "Gemini is in Task mode. Use gemini_task_start for tasks or manually switch the tab back to Chat before gemini_ask.",
       INTERNAL_ERROR: "Check the daemon logs in ~/.config/gemini-web-mcp/daemon.log."
     };
 
@@ -356,6 +364,115 @@ export function registerGeminiTools(server: McpServer, executor: GeminiExecutor)
           thinkingLevel: args.thinkingLevel,
           tabId: args.tabId,
           chatUrl: args.chatUrl
+        });
+        return {
+          content: [{ type: "text", text: JSON.stringify(result, null, 2) }]
+        };
+      } catch (err) {
+        return formatToolError(err);
+      }
+    }
+  );
+
+  server.registerTool(
+    "gemini_task_start",
+    {
+      description:
+        "Start a Gemini Web home-screen Task in a fresh controlled tab. This is the explicit Chat/Task segmented control, not a chat prompt, Google Tasks, or a scheduled action. " +
+        "The bridge selects Task only when the observed signed-out control shape is present, verifies the task editor immediately before one Submit click, and never retries or falls back to Chat. " +
+        "If acknowledgement is ambiguous, inspect the browser manually before any retry. Task availability requires an eligible signed-in personal Google Account and rollout.",
+      inputSchema: z.object({
+        prompt: z.string().min(1).describe("Task instructions to place in the Gemini Task composer."),
+        timeoutSeconds: z
+          .number()
+          .positive()
+          .optional()
+          .describe("Maximum bridge wait time in seconds. Defaults to 60."),
+        focusTab: z
+          .boolean()
+          .optional()
+          .describe("Focus the fresh controlled Gemini tab. Default: false.")
+      })
+    },
+    async (args) => {
+      try {
+        const result = await executor.taskStart({
+          prompt: args.prompt,
+          timeoutMs: args.timeoutSeconds ? Math.round(args.timeoutSeconds * 1000) : undefined,
+          focusTab: args.focusTab
+        });
+        return {
+          content: [{ type: "text", text: JSON.stringify(result, null, 2) }]
+        };
+      } catch (err) {
+        return formatToolError(err);
+      }
+    }
+  );
+
+  const taskRefInput = {
+    taskRef: z
+      .string()
+      .min(1)
+      .describe(
+        "Exact HTTPS Gemini task thread URL returned by gemini_task_start, including /u/<account> when present. Bare IDs and non-Gemini or non-/app/<id> routes are rejected."
+      ),
+    tabId: z
+      .number()
+      .int()
+      .optional()
+      .describe("Optional browser tab ID. When supplied, the tab must already contain the exact taskRef thread and account."),
+    timeoutSeconds: z
+      .number()
+      .positive()
+      .optional()
+      .describe("Maximum bridge wait time in seconds. Defaults to 30."),
+    openMissingTab: z
+      .boolean()
+      .optional()
+      .describe("Open the exact taskRef in a background tab when no matching tab exists. Default: true.")
+  };
+
+  server.registerTool(
+    "gemini_task_status",
+    {
+      description:
+        "Read-only status lookup for a Gemini Web Task thread. It validates the exact Gemini HTTPS thread route and account, never sends instructions, never stops the task, and never clicks confirmation, payment, permission, or other action controls. " +
+        "States are normalized to queued, running, completed, needs_confirmation, failed, unknown, or unavailable only from scoped task-chrome evidence; response text is not used.",
+      inputSchema: z.object(taskRefInput)
+    },
+    async (args) => {
+      try {
+        const result = await executor.taskStatus({
+          taskRef: args.taskRef,
+          tabId: args.tabId,
+          timeoutMs: args.timeoutSeconds ? Math.round(args.timeoutSeconds * 1000) : undefined,
+          openMissingTab: args.openMissingTab
+        });
+        return {
+          content: [{ type: "text", text: JSON.stringify(result, null, 2) }]
+        };
+      } catch (err) {
+        return formatToolError(err);
+      }
+    }
+  );
+
+  server.registerTool(
+    "gemini_task_result",
+    {
+      description:
+        "Read-only final-result lookup for a Gemini Web Task thread. It uses the same strict reference validation and no-click rule as gemini_task_status. " +
+        "A result is returned only after positive completed-state evidence scoped to that task thread; otherwise resultStatus is withheld_not_complete or unavailable.",
+      inputSchema: z.object(taskRefInput)
+    },
+    async (args) => {
+      try {
+        const result = await executor.taskResult({
+          taskRef: args.taskRef,
+          tabId: args.tabId,
+          timeoutMs: args.timeoutSeconds ? Math.round(args.timeoutSeconds * 1000) : undefined,
+          openMissingTab: args.openMissingTab
         });
         return {
           content: [{ type: "text", text: JSON.stringify(result, null, 2) }]

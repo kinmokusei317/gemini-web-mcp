@@ -110,6 +110,43 @@ describe("mcp-stdio transport integration", () => {
                 }
               })
             );
+          } else if (cmd.action === "task_start") {
+            ws.send(
+              JSON.stringify({
+                type: "command_result",
+                requestId: cmd.requestId,
+                ok: true,
+                result: {
+                  submission: "acknowledged",
+                  state: "queued",
+                  taskRef: "https://gemini.google.com/app/task123",
+                  threadId: "task123",
+                  url: "https://gemini.google.com/app/task123",
+                  tabId: 55,
+                  durationMs: 9,
+                  evidence: []
+                }
+              })
+            );
+          } else if (cmd.action === "task_status" || cmd.action === "task_result") {
+            ws.send(
+              JSON.stringify({
+                type: "command_result",
+                requestId: cmd.requestId,
+                ok: true,
+                result: {
+                  taskRef: "https://gemini.google.com/app/task123",
+                  threadId: "task123",
+                  state: cmd.action === "task_status" ? "running" : "completed",
+                  url: "https://gemini.google.com/app/task123",
+                  tabId: 55,
+                  evidence: [],
+                  ...(cmd.action === "task_result"
+                    ? { resultStatus: "returned", result: "Mock task result" }
+                    : {})
+                }
+              })
+            );
           } else if (cmd.action === "list_models") {
             ws.send(
               JSON.stringify({
@@ -186,7 +223,10 @@ describe("mcp-stdio transport integration", () => {
       "gemini_read_chat",
       "gemini_select_model",
       "gemini_status",
-      "gemini_stop"
+      "gemini_stop",
+      "gemini_task_result",
+      "gemini_task_start",
+      "gemini_task_status"
     ]);
 
     const statusResult = await client.callTool({ name: "gemini_status", arguments: {} });
@@ -213,6 +253,31 @@ describe("mcp-stdio transport integration", () => {
     expect(askText).toContain("Model: pro");
     expect(askText).toContain("Thinking Level: high (applied=true)");
     expect(askText).toContain("https://gemini.google.com/app/stdio-chat");
+
+    const taskStart = await client.callTool({
+      name: "gemini_task_start",
+      arguments: { prompt: "Mock task" }
+    });
+    expect(taskStart.isError).not.toBe(true);
+    const taskStartText = (taskStart.content as Array<{ type: string; text: string }>)[0]?.text ?? "";
+    expect(JSON.parse(taskStartText).taskRef).toBe("https://gemini.google.com/app/task123");
+
+    const taskStatus = await client.callTool({
+      name: "gemini_task_status",
+      arguments: { taskRef: "https://gemini.google.com/app/task123" }
+    });
+    expect(taskStatus.isError).not.toBe(true);
+    expect(
+      JSON.parse((taskStatus.content as Array<{ type: string; text: string }>)[0]?.text ?? "").state
+    ).toBe("running");
+
+    const taskResult = await client.callTool({
+      name: "gemini_task_result",
+      arguments: { taskRef: "https://gemini.google.com/app/task123" }
+    });
+    expect(taskResult.isError).not.toBe(true);
+    const taskResultText = (taskResult.content as Array<{ type: string; text: string }>)[0]?.text ?? "";
+    expect(JSON.parse(taskResultText).result).toBe("Mock task result");
     expect(stderrLines.join("")).toBe("");
   }, 15_000);
 });

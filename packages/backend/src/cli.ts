@@ -29,6 +29,9 @@ function printUsage(): void {
     "  read [--url <url>] [--tab <id>] [--last <n>] [--thoughts]  Read chat messages",
     "  stop [--url <url>] [--tab <id>]      Stop the active generation",
     "  inspect [--url <url>] [--tab <id>]   Run DOM selector diagnostics",
+    "  task-start <prompt> [--focus] [--timeout <seconds>]  Start an explicit Gemini Web Task",
+    "  task-status --url <taskRef> [--tab <id>] [--no-open]  Read task status without clicking",
+    "  task-result --url <taskRef> [--tab <id>] [--no-open]   Read gated task result without clicking",
     "  token                                Print the local auth token path and value",
     "  daemon <start|stop|status>           Manage the background hub daemon"
   ];
@@ -136,6 +139,46 @@ async function main(): Promise<void> {
   if (command === "status") {
     const status = await client.status();
     process.stdout.write(`${JSON.stringify(status, null, 2)}\n`);
+    return;
+  }
+
+  if (command === "task-start") {
+    const focusTab = rest.includes("--focus");
+    const timeoutRaw = getOptionValue(rest, "--timeout");
+    const positional = collectPositionalArgs(rest, ["--timeout"]);
+    const prompt = positional.join(" ").trim();
+    if (!prompt) {
+      process.stderr.write("Error: Provide non-empty task instructions.\n");
+      process.exitCode = 1;
+      return;
+    }
+    const result = await client.taskStart({
+      prompt,
+      focusTab,
+      timeoutMs: timeoutRaw ? Number.parseInt(timeoutRaw, 10) * 1000 : undefined
+    });
+    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    return;
+  }
+
+  if (command === "task-status" || command === "task-result") {
+    const taskRef = getOptionValue(rest, "--url");
+    const tabRaw = getOptionValue(rest, "--tab");
+    const timeoutRaw = getOptionValue(rest, "--timeout");
+    if (!taskRef) {
+      process.stderr.write("Error: Provide --url with the exact taskRef returned by task-start.\n");
+      process.exitCode = 1;
+      return;
+    }
+    const payload = {
+      taskRef,
+      tabId: tabRaw ? Number.parseInt(tabRaw, 10) : undefined,
+      timeoutMs: timeoutRaw ? Number.parseInt(timeoutRaw, 10) * 1000 : undefined,
+      openMissingTab: !rest.includes("--no-open")
+    };
+    const result =
+      command === "task-status" ? await client.taskStatus(payload) : await client.taskResult(payload);
+    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
     return;
   }
 

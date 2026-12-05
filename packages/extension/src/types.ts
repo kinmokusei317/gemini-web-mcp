@@ -6,6 +6,9 @@ import type {
   GeminiTabInfo,
   ProgressStage,
   SelectorConfig,
+  TaskResultResult,
+  TaskStartResult,
+  TaskStatusResult,
   ThinkingLevelOption
 } from "@gemini-web-mcp/protocol";
 
@@ -41,6 +44,25 @@ export type ContentRequest =
       type: "SELECT_MODEL";
       model?: string;
       thinkingLevel?: string;
+      selectorOverrides?: Partial<SelectorConfig>;
+    }
+  | {
+      type: "TASK_START";
+      requestId: string;
+      prompt: string;
+      timeoutMs?: number;
+      selectorOverrides?: Partial<SelectorConfig>;
+    }
+  | {
+      type: "TASK_STATUS";
+      taskRef: string;
+      timeoutMs?: number;
+      selectorOverrides?: Partial<SelectorConfig>;
+    }
+  | {
+      type: "TASK_RESULT";
+      taskRef: string;
+      timeoutMs?: number;
       selectorOverrides?: Partial<SelectorConfig>;
     }
   | {
@@ -88,6 +110,12 @@ export interface AskContentData {
   modelNote?: string;
   activeMode?: string;
 }
+
+export type TaskStartContentData = Omit<TaskStartResult, "tabId">;
+
+export type TaskStatusContentData = Omit<TaskStatusResult, "tabId">;
+
+export type TaskResultContentData = Omit<TaskResultResult, "tabId">;
 
 export interface NewChatClickContentData {
   clicked: boolean;
