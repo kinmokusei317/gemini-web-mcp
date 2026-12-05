@@ -26,8 +26,15 @@ import type {
   SelectModelPayload,
   SelectModelResult,
   StopPayload,
-  StopResult
+  StopResult,
+  TaskResultPayload,
+  TaskResultResult,
+  TaskStartPayload,
+  TaskStartResult,
+  TaskStatusPayload,
+  TaskStatusResult
 } from "@gemini-web-mcp/protocol";
+import { parseGeminiTaskRef } from "@gemini-web-mcp/protocol";
 import { WebSocket, WebSocketServer } from "ws";
 import {
   ensureToken,
@@ -78,7 +85,8 @@ const MUTATING_ACTIONS = new Set<CommandAction>([
   "new_chat",
   "stop",
   "list_models",
-  "select_model"
+  "select_model",
+  "task_start"
 ]);
 
 function statusCodeForError(code: BridgeError["code"]): number {
@@ -87,6 +95,8 @@ function statusCodeForError(code: BridgeError["code"]): number {
       return 401;
     case "MODEL_NOT_FOUND":
       return 404;
+    case "TASK_REF_INVALID":
+      return 400;
     case "EXTENSION_DISCONNECTED":
     case "CHALLENGE_DETECTED":
       return 503;
@@ -98,6 +108,9 @@ function statusCodeForError(code: BridgeError["code"]): number {
     case "TAB_ERROR":
     case "SUBMIT_FAILED":
     case "GEMINI_ERROR":
+    case "TASK_UNSUPPORTED":
+    case "TASK_AMBIGUOUS":
+    case "TASK_MODE_ACTIVE":
       return 502;
     case "INTERNAL_ERROR":
     default:
@@ -791,6 +804,44 @@ export class HubServer implements GeminiExecutor {
     return result;
   }
 
+  async taskStart(payload: TaskStartPayload): Promise<TaskStartResult> {
+    if (!payload.prompt || !payload.prompt.trim()) {
+      throw new HubCommandError({
+        code: "INTERNAL_ERROR",
+        message: "Task prompt text must not be empty."
+      });
+    }
+    const result = await this.executeCommand("task_start", payload, payload.timeoutMs ?? 60_000);
+    void this.refreshTabsQuietly();
+    return result;
+  }
+
+  taskStatus(payload: TaskStatusPayload): Promise<TaskStatusResult> {
+    if (!parseGeminiTaskRef(payload.taskRef)) {
+      return Promise.reject(
+        new HubCommandError({
+          code: "TASK_REF_INVALID",
+          message:
+            "taskRef must be an exact HTTPS Gemini thread URL such as https://gemini.google.com/u/1/app/<thread-id>."
+        })
+      );
+    }
+    return this.executeCommand("task_status", payload, payload.timeoutMs ?? 30_000);
+  }
+
+  taskResult(payload: TaskResultPayload): Promise<TaskResultResult> {
+    if (!parseGeminiTaskRef(payload.taskRef)) {
+      return Promise.reject(
+        new HubCommandError({
+          code: "TASK_REF_INVALID",
+          message:
+            "taskRef must be an exact HTTPS Gemini thread URL such as https://gemini.google.com/u/1/app/<thread-id>."
+        })
+      );
+    }
+    return this.executeCommand("task_result", payload, payload.timeoutMs ?? 30_000);
+  }
+
   private async refreshTabsQuietly(): Promise<void> {
     if (!this.activeExtension || this.activeExtension.ws.readyState !== WebSocket.OPEN) {
       return;
@@ -905,6 +956,21 @@ export class HubServer implements GeminiExecutor {
         }
         case "/api/select-model": {
           const data = await this.selectModel(payload as SelectModelPayload);
+          sendJson(res, 200, { ok: true, data });
+          return;
+        }
+        case "/api/task-start": {
+          const data = await this.taskStart(payload as unknown as TaskStartPayload);
+          sendJson(res, 200, { ok: true, data });
+          return;
+        }
+        case "/api/task-status": {
+          const data = await this.taskStatus(payload as unknown as TaskStatusPayload);
+          sendJson(res, 200, { ok: true, data });
+          return;
+        }
+        case "/api/task-result": {
+          const data = await this.taskResult(payload as unknown as TaskResultPayload);
           sendJson(res, 200, { ok: true, data });
           return;
         }

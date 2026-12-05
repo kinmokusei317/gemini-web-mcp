@@ -11,8 +11,12 @@ import type {
   ReadChatPayload,
   SelectModelPayload,
   SelectorConfig,
-  StopPayload
+  StopPayload,
+  TaskStartPayload,
+  TaskStatusPayload,
+  TaskResultPayload
 } from "@gemini-web-mcp/protocol";
+import { geminiTaskRefMatchesUrl, parseGeminiTaskRef } from "@gemini-web-mcp/protocol";
 import type {
   AskContentData,
   ConnectionState,
@@ -27,7 +31,10 @@ import type {
   PopupState,
   ReadChatContentData,
   SelectModelContentData,
-  StopContentData
+  StopContentData,
+  TaskResultContentData,
+  TaskStartContentData,
+  TaskStatusContentData
 } from "./types.js";
 
 const DEFAULT_BRIDGE_URL = "ws://127.0.0.1:43123/ws";
@@ -312,6 +319,44 @@ async function sendTabCommand<T>(tabId: number, request: ContentRequest): Promis
   return response.data;
 }
 
+/**
+ * Dispatch a mutating task-start message exactly once after the script has been
+ * verified. Transport failure is ambiguous because Chrome cannot prove whether
+ * the receiver observed the message before the message channel rejected.
+ */
+async function sendTaskStartCommandOnce<T>(tabId: number, request: ContentRequest): Promise<T> {
+  let response: ContentResponse<T> | undefined;
+  try {
+    response = (await chrome.tabs.sendMessage(tabId, request)) as ContentResponse<T> | undefined;
+  } catch (err) {
+    throw {
+      code: "TASK_AMBIGUOUS",
+      message:
+        "The single Task start message outcome is uncertain after dispatch. The task was not retried automatically; inspect the controlled tab and Gemini sidebar before any manual retry.",
+      details: {
+        manualCheck:
+          "Check whether a new task thread was created in the controlled tab or Gemini sidebar. If none exists, manually confirm Task mode before retrying.",
+        transportError: err instanceof Error ? err.message : String(err)
+      }
+    } satisfies BridgeError;
+  }
+  if (!response) {
+    throw {
+      code: "TASK_AMBIGUOUS",
+      message:
+        "The single Task start message produced an empty response. The task was not retried automatically; inspect the controlled tab and Gemini sidebar before any manual retry.",
+      details: {
+        manualCheck:
+          "Check whether a new task thread was created in the controlled tab or Gemini sidebar. If none exists, manually confirm Task mode before retrying."
+      }
+    } satisfies BridgeError;
+  }
+  if (!response.ok) {
+    throw response.error;
+  }
+  return response.data;
+}
+
 function parseUrl(url: string | undefined): URL | null {
   if (!url) {
     return null;
@@ -371,6 +416,129 @@ function isGeminiBaseAppUrl(url: string | undefined): boolean {
     return false;
   }
   return parsed.hostname === "gemini.google.com" && /^(\/u\/\d+)?\/(app\/?)?$/.test(parsed.pathname);
+}
+
+async function createFreshTaskTab(
+  focusTab?: boolean
+): Promise<chrome.tabs.Tab & { id: number; accountPath: string; targetUrl: string }> {
+  const allGeminiTabs = await chrome.tabs.query({ url: GEMINI_MATCH_PATTERN });
+  const activeMatch =
+    allGeminiTabs.find((t) => t.active && t.highlighted) ??
+    allGeminiTabs.find((t) => t.active) ??
+    allGeminiTabs[0];
+  const accountPath = accountPrefix(activeMatch?.url);
+  const targetUrl = geminiAppUrlFor(activeMatch?.url);
+  const created = await chrome.tabs.create({
+    url: targetUrl,
+    active: Boolean(focusTab)
+  });
+  if (typeof created.id !== "number") {
+    throw {
+      code: "TAB_ERROR",
+      message: "Could not create a controlled Gemini task tab."
+    } satisfies BridgeError;
+  }
+  const ready = await waitForTabReady(created.id);
+  if (typeof ready.id !== "number") {
+    throw {
+      code: "TAB_ERROR",
+      message: "Controlled Gemini task tab has no valid numeric ID."
+    } satisfies BridgeError;
+  }
+  if (accountPrefix(ready.url) !== accountPath) {
+    throw {
+      code: "TASK_REF_INVALID",
+      message: "The controlled task tab did not stay in the selected Gemini browser account. No task was submitted.",
+      details: { expectedAccountPath: accountPath, actualUrl: ready.url ?? "" }
+    } satisfies BridgeError;
+  }
+  return { ...ready, id: ready.id, accountPath, targetUrl };
+}
+
+async function resolveTaskReferenceTab(options: {
+  taskRef: string;
+  tabId?: number;
+  openMissingTab?: boolean;
+}): Promise<chrome.tabs.Tab & { id: number }> {
+  const parsed = parseGeminiTaskRef(options.taskRef);
+  if (!parsed) {
+    throw {
+      code: "TASK_REF_INVALID",
+      message:
+        "Task reference must be an exact HTTPS Gemini thread URL such as https://gemini.google.com/u/1/app/<thread-id>."
+    } satisfies BridgeError;
+  }
+
+  let tab: chrome.tabs.Tab | undefined;
+  if (options.tabId !== undefined) {
+    try {
+      tab = await chrome.tabs.get(options.tabId);
+    } catch {
+      throw {
+        code: "TAB_ERROR",
+        message: `Browser tab ${options.tabId} was not found.`
+      } satisfies BridgeError;
+    }
+    if (typeof tab.id !== "number") {
+      throw {
+        code: "TAB_ERROR",
+        message: "Requested task tab has no valid numeric ID."
+      } satisfies BridgeError;
+    }
+    const requestedTabId = tab.id;
+    if (tab.status === "loading") {
+      tab = await waitForTabReady(requestedTabId);
+    }
+    const actualUrl = tab.pendingUrl ?? tab.url;
+    if (!geminiTaskRefMatchesUrl(parsed.canonicalUrl, actualUrl)) {
+      throw {
+        code: "TASK_REF_INVALID",
+        message: "The requested tab does not contain the exact task thread and account from taskRef.",
+        details: { expected: parsed.canonicalUrl, actual: actualUrl ?? "" }
+      } satisfies BridgeError;
+    }
+    return { ...tab, id: requestedTabId };
+  }
+
+  const allGeminiTabs = await chrome.tabs.query({ url: GEMINI_MATCH_PATTERN });
+  const exactMatches = allGeminiTabs.filter((candidate) =>
+    geminiTaskRefMatchesUrl(parsed.canonicalUrl, candidate.pendingUrl ?? candidate.url)
+  );
+  tab =
+    exactMatches.find((candidate) => candidate.active && candidate.highlighted) ??
+    exactMatches.find((candidate) => candidate.active) ??
+    exactMatches[0];
+
+  if (!tab) {
+    if (options.openMissingTab === false) {
+      throw {
+        code: "TAB_ERROR",
+        message: "No open tab contains the exact task thread. Open it in Gemini or pass its tabId."
+      } satisfies BridgeError;
+    }
+    tab = await chrome.tabs.create({ url: parsed.canonicalUrl, active: false });
+  }
+
+  if (typeof tab.id !== "number") {
+    throw {
+      code: "TAB_ERROR",
+      message: "Resolved task tab has no valid numeric ID."
+    } satisfies BridgeError;
+  }
+  const resolvedTabId = tab.id;
+  if (tab.status === "loading") {
+    tab = await waitForTabReady(resolvedTabId);
+  }
+  const finalUrl = tab.pendingUrl ?? tab.url;
+  if (!geminiTaskRefMatchesUrl(parsed.canonicalUrl, finalUrl)) {
+    throw {
+      code: "TASK_REF_INVALID",
+      message:
+        "Gemini did not open the exact requested task thread and account. The ref was not treated as valid.",
+      details: { expected: parsed.canonicalUrl, actual: finalUrl ?? "" }
+    } satisfies BridgeError;
+  }
+  return { ...tab, id: resolvedTabId };
 }
 
 async function navigateTab(
@@ -541,6 +709,147 @@ async function handleHubCommand(msg: CommandMessage): Promise<void> {
       case "list_tabs": {
         const tabs = await listGeminiTabs();
         sendToHub({ type: "command_result", requestId: msg.requestId, ok: true, result: { tabs } });
+        return;
+      }
+
+      case "task_start": {
+        const payload = msg.payload as TaskStartPayload;
+        if (!payload.prompt?.trim()) {
+          throw {
+            code: "INTERNAL_ERROR",
+            message: "Task prompt text must not be empty."
+          } satisfies BridgeError;
+        }
+        if (cancelledRequests.has(msg.requestId)) {
+          cancelledRequests.delete(msg.requestId);
+          throw {
+            code: "CANCELLED",
+            message: "Request cancelled before execution."
+          } satisfies BridgeError;
+        }
+        sendToHub({
+          type: "command_progress",
+          requestId: msg.requestId,
+          stage: "navigating",
+          ts: Date.now()
+        });
+        const tab = await createFreshTaskTab(payload.focusTab);
+        const expectedAccountPath = tab.accountPath;
+        await ensureContentScript(tab.id);
+        if (cancelledRequests.has(msg.requestId)) {
+          cancelledRequests.delete(msg.requestId);
+          throw {
+            code: "CANCELLED",
+            message: "Request cancelled before task execution."
+          } satisfies BridgeError;
+        }
+        const readyTab = await chrome.tabs.get(tab.id);
+        const readyUrl = readyTab.pendingUrl ?? readyTab.url;
+        if (
+          accountPrefix(readyUrl) !== expectedAccountPath ||
+          !sameGeminiPage(readyUrl, tab.targetUrl)
+        ) {
+          throw {
+            code: "TASK_REF_INVALID",
+            message:
+              "The controlled tab navigated away from the originally selected Gemini account home before task execution. No task was submitted.",
+            details: { expected: tab.targetUrl, actual: readyUrl ?? "" }
+          } satisfies BridgeError;
+        }
+        activeCommands.set(msg.requestId, { tabId: tab.id });
+        try {
+          const data = await sendTaskStartCommandOnce<TaskStartContentData>(tab.id, {
+            type: "TASK_START",
+            requestId: msg.requestId,
+            prompt: payload.prompt,
+            timeoutMs: payload.timeoutMs,
+            selectorOverrides
+          });
+          if (data.taskRef) {
+            const parsedRef = parseGeminiTaskRef(data.taskRef);
+            if (!parsedRef) {
+              throw {
+                code: "INTERNAL_ERROR",
+                message: "Content script returned an invalid Gemini task reference.",
+                details: { taskRef: data.taskRef }
+              } satisfies BridgeError;
+            }
+            if (parsedRef.accountPath !== expectedAccountPath) {
+              throw {
+                code: "TASK_REF_INVALID",
+                message: "The assigned task thread does not belong to the controlled browser account scope.",
+                details: {
+                  expectedAccountPath,
+                  actualAccountPath: parsedRef.accountPath,
+                  taskRef: parsedRef.canonicalUrl
+                }
+              } satisfies BridgeError;
+            }
+          }
+          if (data.submission === "acknowledged" && !data.taskRef) {
+            throw {
+              code: "INTERNAL_ERROR",
+              message: "Task submission was acknowledged without a validated thread reference."
+            } satisfies BridgeError;
+          }
+          addLog(`Task start in tab ${tab.id}: submission=${data.submission} state=${data.state}.`);
+          sendToHub({
+            type: "command_result",
+            requestId: msg.requestId,
+            ok: true,
+            result: {
+              ...data,
+              tabId: tab.id
+            }
+          });
+        } finally {
+          activeCommands.delete(msg.requestId);
+          cancelledRequests.delete(msg.requestId);
+        }
+        return;
+      }
+
+      case "task_status":
+      case "task_result": {
+        const payload = msg.payload as TaskStatusPayload | TaskResultPayload;
+        const tab = await resolveTaskReferenceTab({
+          taskRef: payload.taskRef,
+          ...(payload.tabId !== undefined ? { tabId: payload.tabId } : {}),
+          openMissingTab: payload.openMissingTab
+        });
+        if (msg.action === "task_status") {
+          const data = await sendTabCommand<TaskStatusContentData>(tab.id, {
+            type: "TASK_STATUS",
+            taskRef: payload.taskRef,
+            timeoutMs: payload.timeoutMs,
+            selectorOverrides
+          });
+          sendToHub({
+            type: "command_result",
+            requestId: msg.requestId,
+            ok: true,
+            result: {
+              ...data,
+              tabId: tab.id
+            }
+          });
+        } else {
+          const data = await sendTabCommand<TaskResultContentData>(tab.id, {
+            type: "TASK_RESULT",
+            taskRef: payload.taskRef,
+            timeoutMs: payload.timeoutMs,
+            selectorOverrides
+          });
+          sendToHub({
+            type: "command_result",
+            requestId: msg.requestId,
+            ok: true,
+            result: {
+              ...data,
+              tabId: tab.id
+            }
+          });
+        }
         return;
       }
 

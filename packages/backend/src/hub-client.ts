@@ -17,7 +17,13 @@ import type {
   SelectModelPayload,
   SelectModelResult,
   StopPayload,
-  StopResult
+  StopResult,
+  TaskResultPayload,
+  TaskResultResult,
+  TaskStartPayload,
+  TaskStartResult,
+  TaskStatusPayload,
+  TaskStatusResult
 } from "@gemini-web-mcp/protocol";
 import { ensureToken } from "./auth.js";
 import { loadRuntimeConfig, type RuntimeConfig } from "./config.js";
@@ -204,5 +210,18 @@ export class HubClient implements GeminiExecutor {
 
   selectModel(payload: SelectModelPayload): Promise<SelectModelResult> {
     return this.request<SelectModelResult>("POST", "/api/select-model", payload, 30_000);
+  }
+
+  taskStart(payload: TaskStartPayload): Promise<TaskStartResult> {
+    const reqTimeoutMs = (payload.timeoutMs ?? 60_000) + 30_000;
+    return this.request<TaskStartResult>("POST", "/api/task-start", payload, reqTimeoutMs);
+  }
+
+  taskStatus(payload: TaskStatusPayload): Promise<TaskStatusResult> {
+    return this.request<TaskStatusResult>("POST", "/api/task-status", payload, 30_000);
+  }
+
+  taskResult(payload: TaskResultPayload): Promise<TaskResultResult> {
+    return this.request<TaskResultResult>("POST", "/api/task-result", payload, 30_000);
   }
 }

@@ -9,11 +9,20 @@ import {
   selectModelInDom,
   stopGeneration
 } from "./dom/gemini.js";
+import {
+  readGeminiTaskResult,
+  readGeminiTaskStatus,
+  startGeminiTask
+} from "./dom/task.js";
 import type { BridgeError } from "@gemini-web-mcp/protocol";
 import type { ContentRequest, ContentResponse } from "./types.js";
 
-const globalWithFlag = window as Window & { __geminiWebMcpBridgeToken?: string };
+const globalWithFlag = window as Window & {
+  __geminiWebMcpBridgeToken?: string;
+  __geminiWebMcpTaskStartRequestIds?: Set<string>;
+};
 const activeControllers = new Map<string, AbortController>();
+const taskStartRequestIds = (globalWithFlag.__geminiWebMcpTaskStartRequestIds ??= new Set<string>());
 
 function toBridgeError(err: unknown): BridgeError {
   if (err instanceof GeminiDomError) {
@@ -83,6 +92,56 @@ async function handleContentRequest(message: ContentRequest): Promise<ContentRes
         } finally {
           activeControllers.delete(message.requestId);
         }
+      }
+
+      case "TASK_START": {
+        if (taskStartRequestIds.has(message.requestId)) {
+          return {
+            ok: false,
+            error: {
+              code: "TASK_AMBIGUOUS",
+              message:
+                "This Task start request was already dispatched once in this page. It was not executed again; inspect the controlled tab and Gemini sidebar before any manual retry.",
+              details: {
+                manualCheck:
+                  "Check whether a new task thread was created in the controlled tab or Gemini sidebar. If none exists, manually confirm Task mode before retrying."
+              }
+            }
+          };
+        }
+        taskStartRequestIds.add(message.requestId);
+        const selectors = mergeSelectors(message.selectorOverrides);
+        abortAllActiveRequests();
+        const controller = new AbortController();
+        activeControllers.set(message.requestId, controller);
+        try {
+          const result = await startGeminiTask(document, window, selectors, {
+            prompt: message.prompt,
+            timeoutMs: message.timeoutMs,
+            signal: controller.signal
+          });
+          return { ok: true, data: result };
+        } finally {
+          activeControllers.delete(message.requestId);
+        }
+      }
+
+      case "TASK_STATUS": {
+        const selectors = mergeSelectors(message.selectorOverrides);
+        const result = await readGeminiTaskStatus(document, window, selectors, {
+          taskRef: message.taskRef,
+          timeoutMs: message.timeoutMs
+        });
+        return { ok: true, data: result };
+      }
+
+      case "TASK_RESULT": {
+        const selectors = mergeSelectors(message.selectorOverrides);
+        const result = await readGeminiTaskResult(document, window, selectors, {
+          taskRef: message.taskRef,
+          timeoutMs: message.timeoutMs
+        });
+        return { ok: true, data: result };
       }
 
       case "NEW_CHAT_CLICK": {
@@ -166,6 +225,9 @@ chrome.runtime.onMessage.addListener((rawMessage: unknown, _sender, sendResponse
   const handledTypes = new Set([
     "PING",
     "ASK",
+    "TASK_START",
+    "TASK_STATUS",
+    "TASK_RESULT",
     "NEW_CHAT_CLICK",
     "READ_CHAT",
     "STOP",

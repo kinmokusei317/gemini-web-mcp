@@ -15,7 +15,13 @@ import type {
   SelectModelPayload,
   SelectModelResult,
   StopPayload,
-  StopResult
+  StopResult,
+  TaskResultPayload,
+  TaskResultResult,
+  TaskStartPayload,
+  TaskStartResult,
+  TaskStatusPayload,
+  TaskStatusResult
 } from "@gemini-web-mcp/protocol";
 
 /**
@@ -56,4 +62,7 @@ export interface GeminiExecutor {
   inspectDom(payload?: InspectDomPayload): Promise<InspectDomCommandResult>;
   listModels(payload?: ListModelsPayload): Promise<ListModelsResult>;
   selectModel(payload: SelectModelPayload): Promise<SelectModelResult>;
+  taskStart(payload: TaskStartPayload): Promise<TaskStartResult>;
+  taskStatus(payload: TaskStatusPayload): Promise<TaskStatusResult>;
+  taskResult(payload: TaskResultPayload): Promise<TaskResultResult>;
 }
